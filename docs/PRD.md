@@ -78,7 +78,7 @@ Global Administrator volstaat. Minimaal nodig: Application Administrator (app) e
 Er komt geen IP-gebonden CA-policy, omdat CA voor workload identities een Workload ID Premium-licentie vereist. De app is beveiligd doordat hij kort bestaat en weinig mag:
 
 - Certificaat standaard 24 uur geldig; daarna werkt de app niet meer.
-- Verlengen kan zolang het huidige certificaat nog geldig is, zonder klantadmin.
+- Verlengen gaat waar mogelijk zonder klantadmin; anders met een extra klantadmin-login.
 - Bij afsluiten vraagt het menu of de app verwijderd moet worden (standaard ja).
 - Schrijfrecht op CA alleen met `-EnableActions`.
 - Privesleutel niet-exporteerbaar in de Windows-certificaatstore of in de macOS-Keychain; geen client secrets.
@@ -129,7 +129,7 @@ Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, a
 
 - Maakt een nieuw certificaat (24 uur) en voegt de publieke sleutel toe via de Graph-methode `addKey` van de app zelf. Daarvoor is het huidige, nog geldige certificaat nodig als bewijs; geen klantadmin.
 - Verwijdert daarna het oude certificaat (`removeKey`) en werkt de lokale config bij.
-- Is het certificaat al verlopen, dan kan het alleen opnieuw via optie 1 (klantadmin).
+- Lukt dat niet (certificaat verlopen of addKey geweigerd), dan vraagt de module een klantadmin-login en voegt het certificaat zo toe.
 - Optie 3 toont de resterende geldigheid; het menu waarschuwt vanaf 1 uur voor afloop.
 
 **Remove-AlignmentApp**
@@ -179,7 +179,7 @@ Keuze:
 
 - Na elke optie keert het menu terug; filters (periode, user) worden gevraagd met een standaardwaarde, bijv. 7 dagen.
 - Elke optie is ook direct aan te roepen als functie (bijv. `Get-AlignmentCAPolicy`), zodat het menu alleen een schil is.
-- Optie 1 vraagt om een delegated login als klantadmin; alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
+- Optie 1 en 4 vragen om een delegated login als klantadmin (optie 2 alleen als verlengen zonder login niet lukt); alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
 - Nummering per groep (1–9 toegang, 10–19 uitlezen, 20+ acties) laat ruimte voor uitbreiding zonder hernummeren.
 
 **Acties: selecteren en bevestigen**
@@ -327,8 +327,6 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 
 **Open vragen**
 
-- [ ] Kan de app zichzelf verwijderen (eigenaar van zichzelf met `Application.ReadWrite.OwnedBy`), zodat opruimen zonder tweede login kan?
-- [ ] Werkt verlengen via `addKey` zonder extra applicatierechten?
 - [ ] Welke GDAP-rollen hebben engineers standaard per klant?
 - [ ] Kan Inforcer de baseline-policynamen/ID’s via API leveren voor de mapping?
 - [ ] Welke drempels gelden, bijv. 0 legacy sign-ins of uitzonderingen voor bekende devices?
