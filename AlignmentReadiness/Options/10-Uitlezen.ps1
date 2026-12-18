@@ -4,6 +4,10 @@ Register-AlignmentMenuOption -Number 12 -Group Uitlezen -Label 'Conditional Acce
     Get-AlignmentCAPolicyOverview
 }
 
+Register-AlignmentMenuOption -Number 13 -Group Uitlezen -Label 'MFA: wie gebruikt voice call, kan het veilig uit?' -RequiresConnection -Action {
+    Get-AlignmentVoiceCallUsage
+}
+
 Register-AlignmentMenuOption -Number 15 -Group Uitlezen -Label 'Anti-spam: toegestane domeinen en adressen' -RequiresConnection -Action {
     Get-AlignmentAntiSpamAllowList
 }

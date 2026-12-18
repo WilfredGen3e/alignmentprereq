@@ -459,3 +459,96 @@ function Get-AlignmentLegacyAuthUsage {
             ForEach-Object { [pscustomobject]@{ Mailbox = $_.PrimarySmtpAddress; SmtpAuth = 'aan (expliciet per mailbox)' } })
     Write-AlignmentSection -Title 'Mailboxen met SMTP AUTH expliciet aan' -Rows $enabled -Empty 'Geen mailboxen met SMTP AUTH expliciet aan.'
 }
+
+# ---- 13. MFA: voice call -----------------------------------------------------
+
+$script:PhoneMethods = @('mobilePhone', 'alternateMobilePhone', 'officePhone')
+$script:StrongMethods = @(
+    'microsoftAuthenticatorPush', 'microsoftAuthenticatorPasswordless', 'softwareOneTimePasscode',
+    'hardwareOneTimePasscode', 'fido2', 'windowsHelloForBusiness', 'passKeyDeviceBound',
+    'passKeyDeviceBoundAuthenticator', 'passKeyDeviceBoundWindowsHello', 'platformCredential'
+)
+
+function Select-AlignmentVoiceFinding {
+    <#
+    .SYNOPSIS
+        Beoordeelt per gebruiker wat het uitschakelen van voice call betekent.
+        Blokkerend: alleen een kantoornummer (kan alleen bellen), geen andere methode.
+        Let op: voice is de voorkeursmethode, of alleen telefoon (dan blijft alleen SMS over).
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]] $Registration = @(),
+        [bool] $SmsEnabled = $true
+    )
+
+    foreach ($r in $Registration) {
+        $methods = @($r.methodsRegistered | ForEach-Object { "$_" })
+        $preferred = "$($r.userPreferredMethodForSecondaryAuthentication)"
+        $phone = @($methods | Where-Object { $script:PhoneMethods -contains $_ })
+        $strong = @($methods | Where-Object { $script:StrongMethods -contains $_ })
+        $prefersVoice = $preferred -like 'voice*'
+
+        if ($phone.Count -eq 0 -and -not $prefersVoice) { continue }
+
+        $canSms = $SmsEnabled -and ($phone | Where-Object { $_ -ne 'officePhone' })
+        $impact = if ($strong.Count -gt 0) {
+            if ($prefersVoice) { 'Let op: voorkeur is voice, wel een app/sleutel (voorkeur laten wijzigen)' } else { $null }
+        }
+        elseif ($canSms) { 'Let op: alleen telefoon, na uitschakelen alleen SMS' }
+        else { 'BLOKKEREND: geen andere methode' }
+
+        if (-not $impact) { continue }
+
+        [pscustomobject]@{
+            Gebruiker = $r.userPrincipalName
+            Voorkeur  = if ($preferred) { $preferred } else { '-' }
+            Methoden  = $methods -join ', '
+            Admin     = if ($r.isAdmin) { 'ja' } else { 'nee' }
+            Gevolg    = $impact
+        }
+    }
+}
+
+function Get-AlignmentVoiceCallUsage {
+    [CmdletBinding()]
+    param()
+
+    $configs = @{}
+    foreach ($id in 'Voice', 'Sms') {
+        try {
+            $configs[$id] = Invoke-AlignmentGraph -Uri "/v1.0/policies/authenticationMethodsPolicy/authenticationMethodConfigurations/$id"
+        }
+        catch {
+            $configs[$id] = $null
+        }
+    }
+    $voiceState = if ($configs.Voice) { $configs.Voice.state } else { 'onbekend' }
+    $smsEnabled = -not $configs.Sms -or $configs.Sms.state -eq 'enabled'
+
+    Write-Host ''
+    Write-Host "Voice call in het methodenbeleid: $voiceState" -ForegroundColor Cyan
+    Write-Host "SMS in het methodenbeleid: $(if ($configs.Sms) { $configs.Sms.state } else { 'onbekend' })"
+
+    try {
+        $registrations = @(Invoke-AlignmentGraph -Uri '/v1.0/reports/authenticationMethods/userRegistrationDetails?$top=999' -All)
+    }
+    catch {
+        if ((Get-AlignmentHttpStatus $_) -eq 403) { throw 'Registratiegegevens niet beschikbaar. Dit vereist Entra ID P1 in de tenant.' }
+        throw
+    }
+
+    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SmsEnabled $smsEnabled |
+            Sort-Object @{ Expression = { $_.Gevolg -notlike 'BLOKKEREND*' } }, Gebruiker)
+    Write-AlignmentSection -Title 'Gebruikers voor wie uitschakelen van voice call iets betekent' -Rows $rows -Empty 'Niemand: voice call kan veilig uit.'
+
+    $blocking = @($rows | Where-Object Gevolg -Like 'BLOKKEREND*').Count
+    if ($rows.Count -eq 0) { return }
+    if ($blocking -gt 0) {
+        Write-Host "  $blocking gebruiker(s) hebben geen andere methode: eerst Authenticator laten registreren." -ForegroundColor Yellow
+    }
+    else {
+        Write-Host '  Niemand raakt de toegang kwijt; wel voorkeuren aanpassen of SMS als terugval accepteren.' -ForegroundColor Green
+    }
+    Write-Host "  Gecontroleerd: $($registrations.Count) gebruiker(s)." -ForegroundColor DarkGray
+}

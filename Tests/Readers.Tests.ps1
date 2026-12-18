@@ -99,8 +99,37 @@ Describe 'Group-AlignmentLegacySignIn' {
     }
 }
 
+Describe 'Select-AlignmentVoiceFinding' {
+    BeforeAll {
+        $script:Reg = @(
+            @{ userPrincipalName = 'app@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'push'; isAdmin = $false }
+            @{ userPrincipalName = 'voicepref@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'voiceMobile'; isAdmin = $true }
+            @{ userPrincipalName = 'alleenmobiel@x.nl'; methodsRegistered = @('mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'sms'; isAdmin = $false }
+            @{ userPrincipalName = 'kantoor@x.nl'; methodsRegistered = @('officePhone'); userPreferredMethodForSecondaryAuthentication = 'voiceOffice'; isAdmin = $false }
+            @{ userPrincipalName = 'geenmfa@x.nl'; methodsRegistered = @(); userPreferredMethodForSecondaryAuthentication = $null; isAdmin = $false }
+        )
+    }
+
+    It 'beoordeelt de gevolgen per gebruiker' {
+        InModuleScope AlignmentReadiness -Parameters @{ R = $script:Reg } {
+            $rows = @(Select-AlignmentVoiceFinding -Registration $R -SmsEnabled $true)
+            $rows.Gebruiker | Should -Be @('voicepref@x.nl', 'alleenmobiel@x.nl', 'kantoor@x.nl')
+            ($rows | Where-Object Gebruiker -EQ 'kantoor@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
+            ($rows | Where-Object Gebruiker -EQ 'alleenmobiel@x.nl').Gevolg | Should -BeLike '*alleen SMS*'
+            ($rows | Where-Object Gebruiker -EQ 'voicepref@x.nl').Admin | Should -Be 'ja'
+        }
+    }
+
+    It 'is blokkerend bij alleen telefoon als SMS uit staat' {
+        InModuleScope AlignmentReadiness -Parameters @{ R = $script:Reg } {
+            $rows = @(Select-AlignmentVoiceFinding -Registration $R -SmsEnabled $false)
+            ($rows | Where-Object Gebruiker -EQ 'alleenmobiel@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
+        }
+    }
+}
+
 Describe 'Uitleesopties' {
-    It 'optie <_> vraagt een verbinding' -ForEach @(12, 15, 16, 17, 18) {
+    It 'optie <_> vraagt een verbinding' -ForEach @(12, 13, 15, 16, 17, 18) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }
