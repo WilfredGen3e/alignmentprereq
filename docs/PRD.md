@@ -91,6 +91,8 @@ Sign-in logs en het registratierapport via Graph vereisen Entra ID P1 in de klan
 
 Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, app-registratie beheren en verbinden. De checks volgen daarna.
 
+Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functies hieronder zijn intern en bereikbaar via het menu; alleen `Start-AlignmentMenu` (alias `alignment`) en `Update-AlignmentReadiness` worden geëxporteerd. Bij het starten controleert het menu de PowerShell-versie en de benodigde modules (`Microsoft.Graph.Authentication`, `ExchangeOnlineManagement`) en biedt aan ontbrekende modules te installeren.
+
 | Functie | Doel | Belangrijkste parameters |
 | --- | --- | --- |
 | `install.sh` | Module installeren vanuit GitHub | `--version`, `--branch` |
@@ -170,6 +172,11 @@ AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, certifi
  Acties
   20. Uitgeschakelde CA-policies verwijderen (selectie)
 
+ Module
+  90. Module bijwerken
+  91. Vereisten controleren (PowerShell-modules)
+  92. Versie-informatie
+
    0. Afsluiten (vraagt of de app weg moet)
 
 Keuze:
@@ -178,7 +185,7 @@ Keuze:
 **Gedrag**
 
 - Na elke optie keert het menu terug; filters (periode, user) worden gevraagd met een standaardwaarde, bijv. 7 dagen.
-- Elke optie is ook direct aan te roepen als functie (bijv. `Get-AlignmentCAPolicy`), zodat het menu alleen een schil is.
+- Alles loopt via het menu; je hoeft geen losse cmdlets te kennen. Nieuwe opties zijn een bestand in `Options/` en verschijnen vanzelf in het menu.
 - Optie 1 en 4 vragen om een delegated login als klantadmin (optie 2 alleen als verlengen zonder login niet lukt); alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
 - Nummering per groep (1–9 toegang, 10–19 uitlezen, 20+ acties) laat ruimte voor uitbreiding zonder hernummeren.
 
