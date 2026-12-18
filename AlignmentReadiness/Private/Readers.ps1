@@ -68,6 +68,15 @@ function ConvertTo-AlignmentCAState {
     }
 }
 
+function Test-AlignmentMicrosoftManagedPolicy {
+    # Policies die Microsoft zelf aanmaakt en beheert; die tonen of wijzigen we niet.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [object] $Policy)
+
+    "$($Policy.displayName)" -like 'Microsoft-managed:*'
+}
+
 function Get-AlignmentCAPolicyOverview {
     [CmdletBinding()]
     param()
@@ -77,7 +86,9 @@ function Get-AlignmentCAPolicyOverview {
     Write-Host ''
     Write-Host "Security defaults: $sd" -ForegroundColor $(if ($defaults.isEnabled) { 'Yellow' } else { 'Gray' })
 
-    $policies = @(Invoke-AlignmentGraph -Uri '/v1.0/identity/conditionalAccess/policies' -All)
+    $all = @(Invoke-AlignmentGraph -Uri '/v1.0/identity/conditionalAccess/policies' -All)
+    $policies = @($all | Where-Object { -not (Test-AlignmentMicrosoftManagedPolicy $_) })
+    $hidden = $all.Count - $policies.Count
     $rows = $policies | ForEach-Object {
         $users = $_.conditions.users
         $grant = $_.grantControls
@@ -102,6 +113,10 @@ function Get-AlignmentCAPolicyOverview {
     } | Sort-Object @{ Expression = { @('aan', 'report-only', 'uit').IndexOf($_.Status) } }, Naam
 
     Write-AlignmentSection -Title 'Conditional Access-policies' -Rows $rows -Empty 'Geen CA-policies.'
+
+    if ($hidden -gt 0) {
+        Write-Host "  $hidden Microsoft-managed policy/policies niet getoond." -ForegroundColor DarkGray
+    }
 
     $off = @($rows | Where-Object Status -EQ 'uit').Count
     if ($off -gt 0) {

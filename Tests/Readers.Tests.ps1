@@ -13,6 +13,17 @@ Describe 'ConvertTo-AlignmentCAState' {
     }
 }
 
+Describe 'Test-AlignmentMicrosoftManagedPolicy' {
+    It '<Name> = <Expected>' -ForEach @(
+        @{ Name = 'Microsoft-managed: Multifactor authentication for admins accessing Microsoft Admin Portals'; Expected = $true }
+        @{ Name = 'CA001 - Require MFA for admins'; Expected = $false }
+    ) {
+        InModuleScope AlignmentReadiness -Parameters $_ {
+            Test-AlignmentMicrosoftManagedPolicy @{ displayName = $Name } | Should -Be $Expected
+        }
+    }
+}
+
 Describe 'Select-AlignmentSharedMailboxFinding' {
     BeforeAll {
         $script:Now = [datetime] '2026-12-18T12:00:00'
