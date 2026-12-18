@@ -100,6 +100,7 @@ function New-AlignmentKeyProof {
     .SYNOPSIS
         Proof-of-possession-token voor addKey/removeKey, ondertekend met het huidige certificaat.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Maakt alleen een token in het geheugen.')]
     [CmdletBinding()]
     [OutputType([string])]
     param(

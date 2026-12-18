@@ -152,7 +152,7 @@ function ConvertFrom-AlignmentSelection {
             return @()
         }
     }
-    if ($result | Where-Object { $_ -lt 1 -or $_ -gt $Count }) { return @() }
+    if (@($result | Where-Object { $_ -lt 1 -or $_ -gt $Count }).Count -gt 0) { return @() }
     @($result | Select-Object -Unique)
 }
 
