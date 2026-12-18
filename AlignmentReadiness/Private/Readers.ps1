@@ -233,16 +233,33 @@ function Get-AlignmentOutboundForwarding {
         $mailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties $props -ErrorAction Stop |
                 Where-Object { $_.ForwardingSmtpAddress -or $_.ForwardingAddress })
     }
+    $accepted = @(Get-AcceptedDomain -ErrorAction Stop | ForEach-Object { "$($_.DomainName)".ToLowerInvariant() })
     $fw = $mailboxes | ForEach-Object {
+        $address = "$($_.ForwardingSmtpAddress)" -replace '^smtp:', ''
         [pscustomobject]@{
             Mailbox       = $_.PrimarySmtpAddress
             Type          = $_.RecipientTypeDetails
-            NaarExtern    = "$($_.ForwardingSmtpAddress)" -replace '^smtp:', ''
+            NaarAdres     = $address
+            DomeinStatus  = Get-AlignmentDomainStatus -Address $address -AcceptedDomain $accepted
             NaarIntern    = "$($_.ForwardingAddress)"
             KopieBewaren  = if ($_.DeliverToMailboxAndForward) { 'ja' } else { 'nee' }
         }
-    }
+    } | Sort-Object @{ Expression = { $_.DomeinStatus -ne 'EXTERN' } }, Mailbox
     Write-AlignmentSection -Title 'Mailboxen die doorsturen' -Rows $fw -Empty 'Geen mailboxen met doorsturen ingesteld.'
+}
+
+function Get-AlignmentDomainStatus {
+    # 'EXTERN' als het domein van het adres niet als accepted domain in deze tenant staat.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowEmptyString()] [string] $Address,
+        [string[]] $AcceptedDomain = @()
+    )
+
+    if (-not $Address -or $Address -notmatch '@(?<domain>[^@\s>]+)$') { return '' }
+    $domain = $Matches['domain'].ToLowerInvariant()
+    if ($AcceptedDomain -contains $domain) { 'eigen domein' } else { 'EXTERN' }
 }
 
 # ---- 17. Shared mailboxen ----------------------------------------------------
@@ -257,7 +274,7 @@ function Get-AlignmentSharedMailboxSignIn {
 
     Assert-AlignmentExchange
 
-    $shared = @(Get-EXOMailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited -Properties ExternalDirectoryObjectId -ErrorAction Stop)
+    $shared = @(Get-EXOMailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited -Properties ExternalDirectoryObjectId, RecipientTypeDetails -ErrorAction Stop)
     if ($shared.Count -eq 0) {
         Write-Host 'Geen shared mailboxen in deze tenant.'
         return
@@ -312,6 +329,7 @@ function Select-AlignmentSharedMailboxFinding {
         [pscustomobject]@{
             Naam                   = $mb.DisplayName
             UPN                    = $user.userPrincipalName
+            MailboxType            = "$($mb.RecipientTypeDetails)"
             LaatsteInteractief     = if ($interactive) { Format-AlignmentDate $interactive } elseif ($SignInKnown) { 'nooit' } else { 'onbekend' }
             LaatsteNietInteractief = if ($nonInteractive) { Format-AlignmentDate $nonInteractive } elseif ($SignInKnown) { 'nooit' } else { 'onbekend' }
             Licentie               = if (@($user.assignedLicenses).Count -gt 0) { 'ja' } else { 'nee' }

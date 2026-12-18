@@ -24,11 +24,24 @@ Describe 'Test-AlignmentMicrosoftManagedPolicy' {
     }
 }
 
+Describe 'Get-AlignmentDomainStatus' {
+    It '<Address> = <Expected>' -ForEach @(
+        @{ Address = 'jan@contoso.nl'; Expected = 'eigen domein' }
+        @{ Address = 'jan@CONTOSO.NL'; Expected = 'eigen domein' }
+        @{ Address = 'jan@gmail.com'; Expected = 'EXTERN' }
+        @{ Address = ''; Expected = '' }
+    ) {
+        InModuleScope AlignmentReadiness -Parameters $_ {
+            Get-AlignmentDomainStatus -Address $Address -AcceptedDomain @('contoso.nl', 'contoso.onmicrosoft.com') | Should -Be $Expected
+        }
+    }
+}
+
 Describe 'Select-AlignmentSharedMailboxFinding' {
     BeforeAll {
         $script:Now = [datetime] '2026-12-18T12:00:00'
         $script:Mailboxes = @(
-            [pscustomobject]@{ DisplayName = 'Info'; ExternalDirectoryObjectId = 'u-nooit' }
+            [pscustomobject]@{ DisplayName = 'Info'; ExternalDirectoryObjectId = 'u-nooit'; RecipientTypeDetails = 'SharedMailbox' }
             [pscustomobject]@{ DisplayName = 'Sales'; ExternalDirectoryObjectId = 'u-recent' }
             [pscustomobject]@{ DisplayName = 'Oud'; ExternalDirectoryObjectId = 'u-oud' }
             [pscustomobject]@{ DisplayName = 'Uit'; ExternalDirectoryObjectId = 'u-uit' }
@@ -48,6 +61,7 @@ Describe 'Select-AlignmentSharedMailboxFinding' {
             $rows = @(Select-AlignmentSharedMailboxFinding -Mailbox $M -UserById $U -Days 30 -SignInKnown -Now $N)
             $rows.Naam | Should -Be @('Info', 'Oud')
             ($rows | Where-Object Naam -EQ 'Info').LaatsteInteractief | Should -Be 'nooit'
+            ($rows | Where-Object Naam -EQ 'Info').MailboxType | Should -Be 'SharedMailbox'
             ($rows | Where-Object Naam -EQ 'Oud').Licentie | Should -Be 'ja'
         }
     }
