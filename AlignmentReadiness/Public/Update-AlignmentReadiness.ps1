@@ -65,7 +65,12 @@ function Update-AlignmentReadiness {
             Get-ChildItem -Path $target -Recurse -File | Unblock-File
         }
 
-        Install-AlignmentDependency -Dependency $newManifest.PrivateData.AlignmentReadiness.DependentModules
+        try {
+            Install-AlignmentDependency -Dependency $newManifest.PrivateData.AlignmentReadiness.DependentModules
+        }
+        catch {
+            Write-Warning "Module bijgewerkt, maar afhankelijke modules installeren lukte niet: $($_.Exception.Message). Controleer later met menuoptie 91."
+        }
     }
     finally {
         Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
