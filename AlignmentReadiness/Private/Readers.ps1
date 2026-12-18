@@ -489,7 +489,9 @@ function Select-AlignmentVoiceFinding {
     [CmdletBinding()]
     param(
         [object[]] $Registration = @(),
-        [bool] $SmsEnabled = $true
+        [bool] $SmsEnabled = $true,
+        # Optioneel: signInActivity per gebruikers-ID voor de kolommen met laatste aanmelding.
+        [hashtable] $SignInById
     )
 
     foreach ($r in $Registration) {
@@ -510,13 +512,19 @@ function Select-AlignmentVoiceFinding {
 
         if (-not $impact) { continue }
 
-        [pscustomobject]@{
+        $row = [ordered]@{
             Gebruiker = $r.userPrincipalName
             Voorkeur  = if ($preferred) { $preferred } else { '-' }
             Methoden  = $methods -join ', '
             Admin     = if ($r.isAdmin) { 'ja' } else { 'nee' }
-            Gevolg    = $impact
         }
+        if ($SignInById) {
+            $activity = $SignInById[[string] $r.id]
+            $row.LaatsteInteractief = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
+            $row.LaatsteNietInteractief = if ($activity -and $activity.lastNonInteractiveSignInDateTime) { Format-AlignmentDate $activity.lastNonInteractiveSignInDateTime } else { 'nooit' }
+        }
+        $row.Gevolg = $impact
+        [pscustomobject] $row
     }
 }
 
@@ -548,7 +556,18 @@ function Get-AlignmentVoiceCallUsage {
         throw
     }
 
-    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SmsEnabled $smsEnabled |
+    $signIn = @{}
+    try {
+        foreach ($u in Invoke-AlignmentGraph -Uri '/v1.0/users?$select=id,signInActivity&$top=999' -All) {
+            $signIn[[string] $u.id] = $u.signInActivity
+        }
+    }
+    catch {
+        Write-Host 'Laatste aanmeldingen niet beschikbaar; kolommen blijven leeg.' -ForegroundColor DarkGray
+        $signIn = $null
+    }
+
+    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SmsEnabled $smsEnabled -SignInById $signIn |
             Sort-Object @{ Expression = { $_.Gevolg -notlike 'BLOKKEREND*' } }, Gebruiker)
     Write-AlignmentSection -Title 'Gebruikers voor wie uitschakelen van voice call iets betekent' -Rows $rows -Empty 'Niemand: voice call kan veilig uit.'
 

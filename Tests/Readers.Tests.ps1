@@ -121,6 +121,16 @@ Describe 'Select-AlignmentVoiceFinding' {
         }
     }
 
+    It 'voegt laatste aanmeldingen toe als die er zijn' {
+        InModuleScope AlignmentReadiness {
+            $reg = @(@{ id = 'u1'; userPrincipalName = 'kantoor@x.nl'; methodsRegistered = @('officePhone'); userPreferredMethodForSecondaryAuthentication = 'voiceOffice' })
+            $si = @{ 'u1' = @{ lastSignInDateTime = '2026-12-01T10:00:00Z'; lastNonInteractiveSignInDateTime = $null } }
+            $row = Select-AlignmentVoiceFinding -Registration $reg -SignInById $si
+            $row.LaatsteInteractief | Should -Match '^01-12-2026'
+            $row.LaatsteNietInteractief | Should -Be 'nooit'
+        }
+    }
+
     It 'is blokkerend bij alleen telefoon als SMS uit staat' {
         InModuleScope AlignmentReadiness -Parameters @{ R = $script:Reg } {
             $rows = @(Select-AlignmentVoiceFinding -Registration $R -SmsEnabled $false)
