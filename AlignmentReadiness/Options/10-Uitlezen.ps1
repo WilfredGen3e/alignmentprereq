@@ -8,6 +8,10 @@ Register-AlignmentMenuOption -Number 13 -Group Uitlezen -Label 'MFA: wie gebruik
     Get-AlignmentVoiceCallUsage
 }
 
+Register-AlignmentMenuOption -Number 14 -Group Uitlezen -Label 'Admins met een licentie' -RequiresConnection -Action {
+    Get-AlignmentLicensedAdmin
+}
+
 Register-AlignmentMenuOption -Number 15 -Group Uitlezen -Label 'Anti-spam: toegestane domeinen en adressen' -RequiresConnection -Action {
     Get-AlignmentAntiSpamAllowList
 }

@@ -146,8 +146,31 @@ Describe 'Select-AlignmentInactiveGuest' {
     }
 }
 
+Describe 'Select-AlignmentLicensedAdmin' {
+    It 'toont alleen gebruikers met een rol en een licentie, met rollen en licentienamen' {
+        InModuleScope AlignmentReadiness {
+            $assign = @(
+                @{ principalId = 'u1'; roleDefinitionId = 'ga'; kind = 'actief' }
+                @{ principalId = 'u1'; roleDefinitionId = 'ea'; kind = 'eligible' }
+                @{ principalId = 'u2'; roleDefinitionId = 'ga'; kind = 'actief' }
+                @{ principalId = 'g1'; roleDefinitionId = 'ga'; kind = 'actief' }
+            )
+            $roles = @{ 'ga' = 'Global Administrator'; 'ea' = 'Exchange Administrator' }
+            $users = @{
+                'u1' = @{ userPrincipalName = 'jan@x.nl'; displayName = 'Jan'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's1' }); signInActivity = @{ lastSignInDateTime = '2026-12-01T10:00:00Z' } }
+                'u2' = @{ userPrincipalName = 'admin@x.nl'; displayName = 'Admin'; accountEnabled = $true; assignedLicenses = @() }
+            }
+            $rows = @(Select-AlignmentLicensedAdmin -Assignment $assign -RoleName $roles -UserById $users -SkuName @{ 's1' = 'SPE_E3' })
+            $rows.Count | Should -Be 1
+            $rows[0].Gebruiker | Should -Be 'jan@x.nl'
+            $rows[0].Rollen | Should -Be 'Exchange Administrator (eligible), Global Administrator'
+            $rows[0].Licenties | Should -Be 'SPE_E3'
+        }
+    }
+}
+
 Describe 'Uitleesopties' {
-    It 'optie <_> vraagt een verbinding' -ForEach @(12, 13, 15, 16, 17, 18, 19) {
+    It 'optie <_> vraagt een verbinding' -ForEach @(12, 13, 14, 15, 16, 17, 18, 19) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }

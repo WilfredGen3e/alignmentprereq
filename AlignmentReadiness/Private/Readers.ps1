@@ -619,3 +619,101 @@ function Get-AlignmentInactiveGuest {
         Copy-AlignmentToClipboard -Text $text -Description "$($rows.Count) gastaccounts"
     }
 }
+
+# ---- 14. Admins met licenties -------------------------------------------------
+
+function Select-AlignmentLicensedAdmin {
+    # Combineert roltoewijzingen, gebruikers en SKU's tot een regel per gelicentieerde admin.
+    [CmdletBinding()]
+    param(
+        [object[]] $Assignment = @(),      # @{ principalId; roleDefinitionId; kind = 'actief'|'eligible' }
+        [hashtable] $RoleName = @{},       # roleDefinitionId -> naam
+        [hashtable] $UserById = @{},       # principalId -> user (alleen gebruikers)
+        [hashtable] $SkuName = @{}         # skuId -> skuPartNumber
+    )
+
+    $Assignment | Where-Object { $UserById.ContainsKey([string] $_.principalId) } |
+        Group-Object { [string] $_.principalId } | ForEach-Object {
+            $user = $UserById[$_.Name]
+            $licenses = @($user.assignedLicenses | ForEach-Object {
+                    $id = [string] $_.skuId
+                    if ($SkuName.ContainsKey($id)) { $SkuName[$id] } else { $id }
+                })
+            if ($licenses.Count -eq 0) { return }
+
+            $roles = @($_.Group | ForEach-Object {
+                    $name = $RoleName[[string] $_.roleDefinitionId]
+                    if (-not $name) { $name = $_.roleDefinitionId }
+                    if ($_.kind -eq 'eligible') { "$name (eligible)" } else { $name }
+                } | Sort-Object -Unique)
+            $activity = $user.signInActivity
+
+            [pscustomobject]@{
+                Gebruiker          = $user.userPrincipalName
+                Naam               = $user.displayName
+                Rollen             = $roles -join ', '
+                Licenties          = ($licenses | Sort-Object -Unique) -join ', '
+                AccountAan         = if ($user.accountEnabled) { 'ja' } else { 'nee' }
+                LaatsteInteractief = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
+            }
+        } | Sort-Object Gebruiker
+}
+
+function Get-AlignmentLicensedAdmin {
+    [CmdletBinding()]
+    param()
+
+    $roleName = @{}
+    foreach ($r in Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleDefinitions?$select=id,displayName' -All) {
+        $roleName[[string] $r.id] = $r.displayName
+    }
+
+    $assignments = [System.Collections.Generic.List[object]]::new()
+    foreach ($a in Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleAssignments?$select=principalId,roleDefinitionId' -All) {
+        $assignments.Add(@{ principalId = $a.principalId; roleDefinitionId = $a.roleDefinitionId; kind = 'actief' })
+    }
+    $eligibleKnown = $true
+    try {
+        foreach ($a in Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleEligibilitySchedules?$select=principalId,roleDefinitionId' -All) {
+            $assignments.Add(@{ principalId = $a.principalId; roleDefinitionId = $a.roleDefinitionId; kind = 'eligible' })
+        }
+    }
+    catch {
+        $eligibleKnown = $false
+    }
+
+    $skuName = @{}
+    foreach ($s in Invoke-AlignmentGraph -Uri '/v1.0/subscribedSkus?$select=skuId,skuPartNumber' -All) {
+        $skuName[[string] $s.skuId] = $s.skuPartNumber
+    }
+
+    # Alleen gebruikers ophalen; groepen en service principals geven 404 en vallen af.
+    $userById = @{}
+    $groups = 0
+    $select = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses,signInActivity'
+    foreach ($id in @($assignments | ForEach-Object { [string] $_.principalId } | Sort-Object -Unique)) {
+        try {
+            $userById[$id] = Invoke-AlignmentGraph -Uri "/v1.0/users/$id`?`$select=$select"
+        }
+        catch {
+            if ((Get-AlignmentHttpStatus $_) -ne 404) { throw }
+            $groups++
+        }
+    }
+
+    $rows = @(Select-AlignmentLicensedAdmin -Assignment $assignments -RoleName $roleName -UserById $userById -SkuName $skuName)
+    Write-AlignmentSection -Title 'Gebruikers met een adminrol en een licentie' -Rows $rows -Empty 'Geen admins met een licentie.'
+    if (-not $eligibleKnown) {
+        Write-Host '  Eligible (PIM) toewijzingen niet uit te lezen; alleen actieve rollen getoond.' -ForegroundColor DarkGray
+    }
+    if ($groups -gt 0) {
+        Write-Host "  $groups roltoewijzing(en) aan groepen of apps niet meegenomen." -ForegroundColor DarkGray
+    }
+    if ($rows.Count -gt 0) {
+        Write-Host '  Deze accounts gebruiken een adminrol op hun dagelijkse account; periodieke herauthenticatie voor admins raakt ze direct.' -ForegroundColor Yellow
+        if (Read-AlignmentConfirmation -Prompt 'Lijst (naam en account) naar het klembord kopieren?') {
+            $text = ($rows | ForEach-Object { "$($_.Naam) <$($_.Gebruiker)> - $($_.Rollen)" }) -join [Environment]::NewLine
+            Copy-AlignmentToClipboard -Text $text -Description "$($rows.Count) admins"
+        }
+    }
+}
