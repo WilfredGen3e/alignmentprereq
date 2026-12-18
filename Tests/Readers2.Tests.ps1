@@ -77,8 +77,28 @@ Describe 'Select-AlignmentUserWithoutMfa' {
     }
 }
 
-Describe 'Opties 30-32' {
-    It 'optie <_> bestaat en vraagt een verbinding' -ForEach @(30, 31, 32) {
+Describe 'Select-AlignmentUserWithoutRecentMfa' {
+    It 'toont actieve, gelicentieerde leden zonder MFA-aanmelding' {
+        InModuleScope AlignmentReadiness {
+            $mfa = [System.Collections.Generic.HashSet[string]]::new()
+            [void] $mfa.Add('a')
+            $users = @(
+                @{ id = 'a'; userPrincipalName = 'a@x.nl'; displayName = 'A'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's' }) }
+                @{ id = 'b'; userPrincipalName = 'b@x.nl'; displayName = 'B'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's' }); signInActivity = @{ lastSignInDateTime = '2026-12-10T08:00:00Z' } }
+                @{ id = 'c'; userPrincipalName = 'c@x.nl'; displayName = 'C'; accountEnabled = $true; assignedLicenses = @() }
+                @{ id = 'd'; userPrincipalName = 'd@x.nl'; displayName = 'D'; accountEnabled = $false; assignedLicenses = @(@{ skuId = 's' }) }
+                @{ id = 'e'; userPrincipalName = 'e@ext.nl'; displayName = 'E'; userType = 'Guest'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's' }) }
+            )
+            $rows = @(Select-AlignmentUserWithoutRecentMfa -User $users -MfaUserId $mfa -RegistrationById @{ 'b' = @{ isMfaRegistered = $true } })
+            $rows.Gebruiker | Should -Be @('b@x.nl')
+            $rows[0].MfaGeregistreerd | Should -Be 'ja'
+            $rows[0].LaatsteInteractief | Should -Match '^10-12-2026'
+        }
+    }
+}
+
+Describe 'Opties 30-33' {
+    It 'optie <_> bestaat en vraagt een verbinding' -ForEach @(30, 31, 32, 33) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }

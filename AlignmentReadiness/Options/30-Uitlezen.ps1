@@ -11,3 +11,8 @@ Register-AlignmentMenuOption -Number 31 -Group Uitlezen -Label 'Break-glass acco
 Register-AlignmentMenuOption -Number 32 -Group Uitlezen -Label 'Gebruikers zonder MFA-registratie' -RequiresConnection -Action {
     Get-AlignmentUserWithoutMfa
 }
+
+Register-AlignmentMenuOption -Number 33 -Group Uitlezen -Label 'MFA: wie heeft zich lang niet interactief met MFA aangemeld?' -RequiresConnection -Action {
+    $days = Read-AlignmentNumber -Prompt 'Hoeveel dagen terugkijken (max. 30)?' -Default 30
+    Get-AlignmentUserWithoutRecentMfa -Days ([math]::Min($days, 30))
+}

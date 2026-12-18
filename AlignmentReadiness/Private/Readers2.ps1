@@ -235,3 +235,91 @@ function Get-AlignmentUserWithoutMfa {
         }
     }
 }
+
+# ---- 33. Geen interactieve MFA-aanmelding -------------------------------------------
+
+function Get-AlignmentMfaSignInUserId {
+    # Gebruikers-ID's met minstens een geslaagde interactieve aanmelding waarbij MFA is gevraagd.
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.HashSet[string]])]
+    param([Parameter(Mandatory)] [int] $Days)
+
+    $since = [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $base = "/v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since and status/errorCode eq 0"
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+
+    try {
+        $items = Invoke-AlignmentGraph -Uri "$base and authenticationRequirement eq 'multiFactorAuthentication'&`$select=userId&`$top=999" -All
+    }
+    catch {
+        $status = Get-AlignmentHttpStatus $_
+        if ($status -eq 403) { throw 'Geen toegang tot de sign-in logs via Graph. Dit vereist Entra ID P1; tenants met alleen security defaults hebben dat vaak niet.' }
+        if ($status -ne 400) { throw }
+        Write-Host 'Serverfilter op MFA niet geaccepteerd; alle geslaagde aanmeldingen ophalen en lokaal filteren (kan even duren)...' -ForegroundColor DarkGray
+        $items = Invoke-AlignmentGraph -Uri "$base&`$select=userId,authenticationRequirement&`$top=999" -All |
+            Where-Object { $_.authenticationRequirement -eq 'multiFactorAuthentication' }
+    }
+    foreach ($i in $items) { if ($i.userId) { [void] $set.Add([string] $i.userId) } }
+    , $set
+}
+
+function Select-AlignmentUserWithoutRecentMfa {
+    # Actieve, gelicentieerde leden die niet in de MFA-set zitten.
+    [CmdletBinding()]
+    param(
+        [object[]] $User = @(),
+        [System.Collections.Generic.HashSet[string]] $MfaUserId = [System.Collections.Generic.HashSet[string]]::new(),
+        [hashtable] $RegistrationById = @{}
+    )
+
+    foreach ($u in $User) {
+        if (-not $u.accountEnabled) { continue }
+        if ("$($u.userType)" -eq 'Guest') { continue }
+        if (@($u.assignedLicenses).Count -eq 0) { continue }
+        if ($MfaUserId.Contains([string] $u.id)) { continue }
+
+        $reg = $RegistrationById[[string] $u.id]
+        $activity = $u.signInActivity
+        [pscustomobject]@{
+            Gebruiker              = $u.userPrincipalName
+            Naam                   = $u.displayName
+            MfaGeregistreerd       = if ($reg) { if ($reg.isMfaRegistered) { 'ja' } else { 'NEE' } } else { 'onbekend' }
+            LaatsteInteractief     = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
+            LaatsteNietInteractief = if ($activity -and $activity.lastNonInteractiveSignInDateTime) { Format-AlignmentDate $activity.lastNonInteractiveSignInDateTime } else { 'nooit' }
+        }
+    }
+}
+
+function Get-AlignmentUserWithoutRecentMfa {
+    [CmdletBinding()]
+    param([int] $Days = 30)
+
+    $sd = try { (Invoke-AlignmentGraph -Uri '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy').isEnabled } catch { $null }
+    Write-Host ''
+    Write-Host "Security defaults: $(if ($sd) { 'aan' } elseif ($sd -eq $false) { 'uit' } else { 'onbekend' })" -ForegroundColor Cyan
+
+    Write-Host "Aanmeldingen met MFA ophalen (laatste $Days dagen)..." -ForegroundColor DarkGray
+    $mfa = Get-AlignmentMfaSignInUserId -Days $Days
+
+    $users = @(Invoke-AlignmentGraph -Uri '/v1.0/users?$select=id,displayName,userPrincipalName,userType,accountEnabled,assignedLicenses,signInActivity&$top=999' -All)
+    $registration = @{}
+    try {
+        foreach ($r in Invoke-AlignmentGraph -Uri '/v1.0/reports/authenticationMethods/userRegistrationDetails?$select=id,isMfaRegistered&$top=999' -All) {
+            $registration[[string] $r.id] = $r
+        }
+    }
+    catch {
+        Write-Verbose 'Registratiegegevens niet beschikbaar.'
+    }
+
+    $rows = @(Select-AlignmentUserWithoutRecentMfa -User $users -MfaUserId $mfa -RegistrationById $registration | Sort-Object Gebruiker)
+    Write-AlignmentSection -Title "Actieve, gelicentieerde gebruikers zonder interactieve MFA-aanmelding in de laatste $Days dagen" -Rows $rows -Empty 'Iedereen heeft zich in deze periode met MFA aangemeld.'
+    Write-Host "  Gebruikers met een MFA-aanmelding: $($mfa.Count). Uitgeschakelde accounts, gasten en accounts zonder licentie zijn niet meegenomen." -ForegroundColor DarkGray
+    if ($rows.Count -gt 0) {
+        Write-Host '  Bij deze gebruikers is de MFA-registratie mogelijk niet meer actueel (bijv. ander toestel). "nooit" bij Laatste = account wordt niet gebruikt.' -ForegroundColor Yellow
+        if (Read-AlignmentConfirmation -Prompt 'Lijst (naam en account) naar het klembord kopieren?') {
+            $text = ($rows | ForEach-Object { "$($_.Naam) <$($_.Gebruiker)>" }) -join [Environment]::NewLine
+            Copy-AlignmentToClipboard -Text $text -Description "$($rows.Count) gebruikers"
+        }
+    }
+}
