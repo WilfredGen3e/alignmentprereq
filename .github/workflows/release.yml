@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Controleer tag tegen manifest
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          $m = Import-PowerShellDataFile ./AlignmentReadiness/AlignmentReadiness.psd1
+          $pre = $m.PrivateData.PSData['Prerelease']
+          $version = if ($pre) { "$($m.ModuleVersion)-$pre" } else { $m.ModuleVersion }
+          if ($version -ne $tag) { throw "Tag v$tag komt niet overeen met manifestversie $version" }
+          "VERSION=$version" | Out-File $env:GITHUB_ENV -Append
+          "PRERELEASE=$(if ($pre) { 'true' } else { 'false' })" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Bouw pakketten
+        run: |
+          mkdir -p dist
+          zip -rq "dist/AlignmentReadiness-${VERSION}.zip" AlignmentReadiness
+          tar -czf "dist/AlignmentReadiness-${VERSION}.tar.gz" AlignmentReadiness
+
+      - name: Publiceer release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags="--generate-notes --title v${VERSION}"
+          [ "$PRERELEASE" = "true" ] && flags="$flags --prerelease"
+          # shellcheck disable=SC2086
+          gh release create "${{ github.ref_name }}" dist/* $flags

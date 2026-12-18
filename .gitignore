@@ -1,0 +1,12 @@
+# Nooit in de repo: tenantgegevens, certificaten, rapporten, back-ups
+*.pfx
+*.p12
+*.pem
+*.cer
+*.key
+output/
+reports/
+backups/
+*.local.json
+.DS_Store
+dist/
