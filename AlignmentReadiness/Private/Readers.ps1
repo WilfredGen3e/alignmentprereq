@@ -622,8 +622,8 @@ function Get-AlignmentInactiveGuest {
 
 # ---- 14. Admins met licenties -------------------------------------------------
 
-function Select-AlignmentLicensedAdmin {
-    # Combineert roltoewijzingen, gebruikers en SKU's tot een regel per gelicentieerde admin.
+function Select-AlignmentAdmin {
+    # Een regel per gebruiker met een adminrol: rollen, licenties en bron (cloud of lokale AD).
     [CmdletBinding()]
     param(
         [object[]] $Assignment = @(),      # @{ principalId; roleDefinitionId; kind = 'actief'|'eligible' }
@@ -639,8 +639,6 @@ function Select-AlignmentLicensedAdmin {
                     $id = [string] $_.skuId
                     if ($SkuName.ContainsKey($id)) { $SkuName[$id] } else { $id }
                 })
-            if ($licenses.Count -eq 0) { return }
-
             $roles = @($_.Group | ForEach-Object {
                     $name = $RoleName[[string] $_.roleDefinitionId]
                     if (-not $name) { $name = $_.roleDefinitionId }
@@ -653,6 +651,7 @@ function Select-AlignmentLicensedAdmin {
                 Naam               = $user.displayName
                 Rollen             = $roles -join ', '
                 Licenties          = ($licenses | Sort-Object -Unique) -join ', '
+                Bron               = if ($user.onPremisesSyncEnabled) { 'lokale AD' } else { 'cloud' }
                 AccountAan         = if ($user.accountEnabled) { 'ja' } else { 'nee' }
                 LaatsteInteractief = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
             }
@@ -690,7 +689,7 @@ function Get-AlignmentLicensedAdmin {
     # Alleen gebruikers ophalen; groepen en service principals geven 404 en vallen af.
     $userById = @{}
     $groups = 0
-    $select = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses,signInActivity'
+    $select = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses,signInActivity,onPremisesSyncEnabled'
     foreach ($id in @($assignments | ForEach-Object { [string] $_.principalId } | Sort-Object -Unique)) {
         try {
             $userById[$id] = Invoke-AlignmentGraph -Uri "/v1.0/users/$id`?`$select=$select"
@@ -701,8 +700,16 @@ function Get-AlignmentLicensedAdmin {
         }
     }
 
-    $rows = @(Select-AlignmentLicensedAdmin -Assignment $assignments -RoleName $roleName -UserById $userById -SkuName $skuName)
+    $admins = @(Select-AlignmentAdmin -Assignment $assignments -RoleName $roleName -UserById $userById -SkuName $skuName)
+    $rows = @($admins | Where-Object Licenties)
+    $synced = @($admins | Where-Object Bron -EQ 'lokale AD')
+
     Write-AlignmentSection -Title 'Gebruikers met een adminrol en een licentie' -Rows $rows -Empty 'Geen admins met een licentie.'
+    Write-AlignmentSection -Title 'Admins gesynchroniseerd vanuit de lokale Active Directory' -Rows ($synced | Select-Object Gebruiker, Naam, Rollen, AccountAan, LaatsteInteractief) -Empty 'Geen gesynchroniseerde admins: alle admins zijn cloud-accounts.'
+    if ($synced.Count -gt 0) {
+        Write-Host '  Een gesynchroniseerd admin-account is via de lokale AD over te nemen; gebruik bij voorkeur cloud-only admins.' -ForegroundColor Yellow
+    }
+    Write-Host "  Admins in totaal: $($admins.Count)." -ForegroundColor DarkGray
     if (-not $eligibleKnown) {
         Write-Host '  Eligible (PIM) toewijzingen niet uit te lezen; alleen actieve rollen getoond.' -ForegroundColor DarkGray
     }
