@@ -49,8 +49,8 @@ Dat is het enige commando dat je hoeft te onthouden. Bij het starten controleert
 | Nummers | Groep |
 | --- | --- |
 | 1–9 | Toegang (app-registratie, certificaat) |
-| 10–19 | Uitlezen |
-| 20–89 | Acties (altijd met selectie en bevestiging) |
+| 10–19, 30–49 | Uitlezen |
+| 20–29 | Acties (altijd met selectie en bevestiging) |
 | 90–99 | Module (bijwerken, vereisten, versie) |
 
 ## Bijwerken
