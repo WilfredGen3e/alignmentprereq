@@ -165,6 +165,7 @@ AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, certifi
   14. Admins met licenties
   15. Anti-spam: toegestane domeinen en adressen
   16. Outbound spam: automatische forwarding
+  17. Shared mailboxen: account aan en niet/lang niet ingelogd
 
  Acties
   20. Uitgeschakelde CA-policies verwijderen (selectie)
@@ -273,6 +274,7 @@ De eerste set dekt Conditional Access, MFA, Entra-logs en Exchange anti-spam; el
 | EXO-003 | Automatische forwarding via outbound policy | Datalekrisico | EXO: Get-HostedOutboundSpamFilterPolicy (AutoForwardingMode), Get-HostedOutboundSpamFilterRule | Policies met forwarding `On` en de afzenders/domeinen waarvoor ze gelden |
 | EXO-004 | Mailboxen die daadwerkelijk forwarden | Koppelt policy aan praktijk | EXO: Get-Mailbox (ForwardingSmtpAddress, ForwardingAddress) | Mailboxen met forwarding, intern of extern |
 | LIC-001 | Entra ID P1/P2 aanwezig | Bepaalt wat mogelijk is | Graph: subscribedSkus | Geen P1: CA en sign-in logs via Graph niet mogelijk |
+| EXO-005 | Shared mailboxen met actief account | Een shared mailbox hoort niet zelf in te loggen; een ingeschakeld account met wachtwoord is een aanvalsingang | EXO: Get-EXOMailbox -RecipientTypeDetails SharedMailbox; Graph: users (accountEnabled, signInActivity, assignedLicenses) | Account enabled en laatste aanmelding ouder dan 30 dagen (instelbaar) of nooit; per mailbox ook laatste niet-interactieve aanmelding en licentie. signInActivity vereist Entra ID P1 |
 
 Statussen per check: **Klaar**, **Actie nodig** (kan aan na kleine fix), **Blokkerend** (niet aanzetten), **Niet van toepassing**, **Niet uitgevoerd** (rechten of licentie ontbreken).
 
@@ -309,7 +311,7 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 1. **Repo en installatie**: repo-structuur, manifest, `install.sh`, `Update-AlignmentReadiness`, GitHub Actions en eerste release `v0.1.0`.
 2. **App-beheer en menu**: `Start-AlignmentMenu` met opties 1–4, `New-`/`Get-`/`Remove-AlignmentApp` en `Connect-AlignmentTenant`; testen op een eigen testtenant inclusief volledig opruimen.
 3. **Certificaatbeheer**: `Update-AlignmentAppCertificate`, opruimen bij afsluiten en waarschuwing bij bijna verlopen certificaat; testen dat de app na verloop niet meer werkt.
-4. **Eerste uitleesopties**: 12 (CA-policies), 15 (anti-spam allow lists) en 16 (outbound forwarding).
+4. **Eerste uitleesopties**: 12 (CA-policies), 15 (anti-spam allow lists), 16 (outbound forwarding) en 17 (shared mailboxen).
 5. **Eerste actie**: 20 (uitgeschakelde CA-policies verwijderen) met selectie, bevestiging en back-up.
 6. **Uitbreiden**: logs (10, 11), MFA (13), admins met licenties (14), daarna HTML/JSON-rapportage.
 
@@ -341,3 +343,4 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 - PIM: permanente vs eligible roltoewijzingen.
 - Guests: aantal guests met recente sign-ins, vóór guest-CA-policies.
 - Exchange: forwarding naar externe adressen, mailbox-auditing, DKIM/DMARC-status.
+- Actie bij EXO-005: aanmelden blokkeren (accountEnabled = false) voor geselecteerde shared mailboxen, met selectie en bevestiging zoals optie 20.
