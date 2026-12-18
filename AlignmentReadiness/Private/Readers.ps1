@@ -473,18 +473,18 @@ function Get-AlignmentLegacyAuthUsage {
 # ---- 13. MFA: voice call -----------------------------------------------------
 
 $script:PhoneMethods = @('mobilePhone', 'alternateMobilePhone', 'officePhone')
+# Methoden die als alternatief voor voice/SMS tellen: de Authenticator-app, OTP of een sleutel.
+# Windows Hello en Platform SSO tellen niet: die zijn aan een apparaat gebonden.
 $script:StrongMethods = @(
     'microsoftAuthenticatorPush', 'microsoftAuthenticatorPasswordless', 'softwareOneTimePasscode',
-    'hardwareOneTimePasscode', 'fido2', 'windowsHelloForBusiness', 'passKeyDeviceBound',
-    'passKeyDeviceBoundAuthenticator', 'passKeyDeviceBoundWindowsHello', 'platformCredential'
+    'hardwareOneTimePasscode', 'fido2', 'passKeyDeviceBound', 'passKeyDeviceBoundAuthenticator'
 )
 
 function Select-AlignmentVoiceFinding {
     <#
     .SYNOPSIS
-        Beoordeelt per gebruiker wat het uitschakelen van voice call en SMS betekent.
-        Blokkerend: alleen telefoon (voice/SMS), geen app of sleutel.
-        Let op: wel een app of sleutel, maar de voorkeursmethode is voice of SMS.
+        Gebruikers met voice/SMS en geen Authenticator-app, OTP of sleutel.
+        Die verliezen hun MFA als voice call en SMS uit gaan. Windows Hello telt niet als alternatief.
     #>
     [CmdletBinding()]
     param(
@@ -495,21 +495,12 @@ function Select-AlignmentVoiceFinding {
 
     foreach ($r in $Registration) {
         $methods = @($r.methodsRegistered | ForEach-Object { "$_" })
-        $preferred = "$($r.userPreferredMethodForSecondaryAuthentication)"
         $phone = @($methods | Where-Object { $script:PhoneMethods -contains $_ })
         $strong = @($methods | Where-Object { $script:StrongMethods -contains $_ })
-        $prefersPhone = $preferred -like 'voice*' -or $preferred -eq 'sms'
-
-        if ($phone.Count -eq 0 -and -not $prefersPhone) { continue }
-
-        $impact = if ($strong.Count -eq 0) { 'BLOKKEREND: alleen telefoon, geen app of sleutel' }
-        elseif ($prefersPhone) { 'Let op: voorkeur is voice/SMS, wel een app of sleutel (voorkeur laten wijzigen)' }
-        else { $null }
-        if (-not $impact) { continue }
+        if ($phone.Count -eq 0 -or $strong.Count -gt 0) { continue }
 
         $row = [ordered]@{
             Gebruiker = $r.userPrincipalName
-            Voorkeur  = if ($preferred) { $preferred } else { '-' }
             Methoden  = $methods -join ', '
             Admin     = if ($r.isAdmin) { 'ja' } else { 'nee' }
         }
@@ -518,7 +509,6 @@ function Select-AlignmentVoiceFinding {
             $row.LaatsteInteractief = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
             $row.LaatsteNietInteractief = if ($activity -and $activity.lastNonInteractiveSignInDateTime) { Format-AlignmentDate $activity.lastNonInteractiveSignInDateTime } else { 'nooit' }
         }
-        $row.Gevolg = $impact
         [pscustomobject] $row
     }
 }
@@ -560,17 +550,11 @@ function Get-AlignmentVoiceCallUsage {
         $signIn = $null
     }
 
-    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SignInById $signIn |
-            Sort-Object @{ Expression = { $_.Gevolg -notlike 'BLOKKEREND*' } }, Gebruiker)
-    Write-AlignmentSection -Title 'Gebruikers voor wie uitschakelen van voice call en SMS iets betekent' -Rows $rows -Empty 'Niemand: voice call en SMS kunnen veilig uit.'
-
-    $blocking = @($rows | Where-Object Gevolg -Like 'BLOKKEREND*').Count
-    if ($rows.Count -eq 0) { return }
-    if ($blocking -gt 0) {
-        Write-Host "  $blocking gebruiker(s) hebben geen andere methode: eerst Authenticator laten registreren." -ForegroundColor Yellow
-    }
-    else {
-        Write-Host '  Niemand raakt de toegang kwijt; wel de voorkeursmethode van deze gebruikers laten aanpassen.' -ForegroundColor Green
+    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SignInById $signIn | Sort-Object Gebruiker)
+    Write-AlignmentSection -Title 'Gebruikers met alleen voice/SMS (geen Authenticator-app, OTP of sleutel)' -Rows $rows -Empty 'Niemand: voice call en SMS kunnen veilig uit.'
+    if ($rows.Count -gt 0) {
+        Write-Host "  Deze $($rows.Count) gebruiker(s) verliezen hun MFA als voice en SMS uit gaan: eerst Authenticator laten registreren." -ForegroundColor Yellow
+        Write-Host '  Windows Hello telt niet als alternatief.' -ForegroundColor DarkGray
     }
     Write-Host "  Gecontroleerd: $($registrations.Count) gebruiker(s)." -ForegroundColor DarkGray
 }

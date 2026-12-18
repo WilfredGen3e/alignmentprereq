@@ -101,37 +101,25 @@ Describe 'Group-AlignmentLegacySignIn' {
 }
 
 Describe 'Select-AlignmentVoiceFinding' {
-    BeforeAll {
-        $script:Reg = @(
-            @{ userPrincipalName = 'app@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'push'; isAdmin = $false }
-            @{ userPrincipalName = 'voicepref@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'voiceMobile'; isAdmin = $true }
-            @{ userPrincipalName = 'alleenmobiel@x.nl'; methodsRegistered = @('mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'sms'; isAdmin = $false }
-            @{ userPrincipalName = 'kantoor@x.nl'; methodsRegistered = @('officePhone'); userPreferredMethodForSecondaryAuthentication = 'voiceOffice'; isAdmin = $false }
-            @{ userPrincipalName = 'geenmfa@x.nl'; methodsRegistered = @(); userPreferredMethodForSecondaryAuthentication = $null; isAdmin = $false }
-        )
-    }
-
-    It 'beoordeelt de gevolgen van voice en SMS uit' {
-        InModuleScope AlignmentReadiness -Parameters @{ R = $script:Reg } {
-            $rows = @(Select-AlignmentVoiceFinding -Registration $R)
-            $rows.Gebruiker | Should -Be @('voicepref@x.nl', 'alleenmobiel@x.nl', 'kantoor@x.nl')
-            ($rows | Where-Object Gebruiker -EQ 'kantoor@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
-            ($rows | Where-Object Gebruiker -EQ 'alleenmobiel@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
-            ($rows | Where-Object Gebruiker -EQ 'voicepref@x.nl').Gevolg | Should -BeLike 'Let op*'
-            ($rows | Where-Object Gebruiker -EQ 'voicepref@x.nl').Admin | Should -Be 'ja'
-        }
-    }
-
-    It 'meldt voorkeur SMS met app als Let op' {
+    It 'toont alleen gebruikers met voice/SMS en geen app, OTP of sleutel' {
         InModuleScope AlignmentReadiness {
-            $reg = @(@{ userPrincipalName = 'smspref@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'sms' })
-            (Select-AlignmentVoiceFinding -Registration $reg).Gevolg | Should -BeLike 'Let op*'
+            $reg = @(
+                @{ userPrincipalName = 'app@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); isAdmin = $false }
+                @{ userPrincipalName = 'whfb@x.nl'; methodsRegistered = @('windowsHelloForBusiness', 'mobilePhone'); isAdmin = $true }
+                @{ userPrincipalName = 'alleenmobiel@x.nl'; methodsRegistered = @('mobilePhone'); isAdmin = $false }
+                @{ userPrincipalName = 'kantoor@x.nl'; methodsRegistered = @('officePhone'); isAdmin = $false }
+                @{ userPrincipalName = 'fido@x.nl'; methodsRegistered = @('fido2', 'mobilePhone'); isAdmin = $false }
+                @{ userPrincipalName = 'geenmfa@x.nl'; methodsRegistered = @(); isAdmin = $false }
+            )
+            $rows = @(Select-AlignmentVoiceFinding -Registration $reg)
+            $rows.Gebruiker | Should -Be @('whfb@x.nl', 'alleenmobiel@x.nl', 'kantoor@x.nl')
+            ($rows | Where-Object Gebruiker -EQ 'whfb@x.nl').Admin | Should -Be 'ja'
         }
     }
 
     It 'voegt laatste aanmeldingen toe als die er zijn' {
         InModuleScope AlignmentReadiness {
-            $reg = @(@{ id = 'u1'; userPrincipalName = 'kantoor@x.nl'; methodsRegistered = @('officePhone'); userPreferredMethodForSecondaryAuthentication = 'voiceOffice' })
+            $reg = @(@{ id = 'u1'; userPrincipalName = 'kantoor@x.nl'; methodsRegistered = @('officePhone') })
             $si = @{ 'u1' = @{ lastSignInDateTime = '2026-12-01T10:00:00Z'; lastNonInteractiveSignInDateTime = $null } }
             $row = Select-AlignmentVoiceFinding -Registration $reg -SignInById $si
             $row.LaatsteInteractief | Should -Match '^01-12-2026'
