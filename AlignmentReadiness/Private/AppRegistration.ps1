@@ -70,7 +70,7 @@ function New-AlignmentApp {
         [switch] $EnableActions
     )
 
-    $ctx = Connect-AlignmentDelegated -TenantId $TenantId -Scopes $script:SetupScopes
+    $ctx = Connect-AlignmentDelegated -TenantId $TenantId -Scopes $script:SetupScopes -Reason 'app-registratie aanmaken (optie 1)'
     $cert = $null
     try {
         $org = @(Invoke-AlignmentGraph -Uri '/v1.0/organization?$select=id,displayName,verifiedDomains' -All)[0]
@@ -236,7 +236,7 @@ function Remove-AlignmentApp {
         Disconnect-AlignmentTenant
     }
 
-    Connect-AlignmentDelegated -TenantId $Config.TenantId -Scopes 'Application.ReadWrite.All', 'RoleManagement.ReadWrite.Directory' | Out-Null
+    Connect-AlignmentDelegated -TenantId $Config.TenantId -Scopes 'Application.ReadWrite.All', 'RoleManagement.ReadWrite.Directory' -Reason "app voor $($Config.DefaultDomain) verwijderen" | Out-Null
     try {
         try {
             Remove-AlignmentAppObject -AppObjectId $Config.AppObjectId -Confirm:$false
@@ -298,7 +298,7 @@ function Update-AlignmentAppCertificate {
     if (-not $done) {
         Write-Host 'Vernieuwen met een login als klantadmin.'
         if ($script:Session) { Disconnect-AlignmentTenant }
-        Connect-AlignmentDelegated -TenantId $Config.TenantId -Scopes 'Application.ReadWrite.All' | Out-Null
+        Connect-AlignmentDelegated -TenantId $Config.TenantId -Scopes 'Application.ReadWrite.All' -Reason 'certificaat vernieuwen (zonder login lukte niet)' | Out-Null
         try {
             Invoke-AlignmentGraph -Uri "/v1.0/applications/$($Config.AppObjectId)" -Method PATCH -Body @{
                 keyCredentials = @(ConvertTo-AlignmentKeyCredential -Certificate $new)

@@ -80,13 +80,24 @@ function Connect-AlignmentDelegated {
     [CmdletBinding()]
     param(
         [string] $TenantId,
-        [Parameter(Mandatory)] [string[]] $Scopes
+        [Parameter(Mandatory)] [string[]] $Scopes,
+        # Waarvoor deze aanmelding nodig is; wordt getoond zodat duidelijk is welke stap om een login vraagt.
+        [Parameter(Mandatory)] [string] $Reason
     )
 
     Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
     Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
 
-    Write-Host 'Meld je aan met een admin-account van de klant (Global Administrator, of Application Administrator + Privileged Role Administrator).' -ForegroundColor Cyan
+    # Aanmelden via de browser in plaats van de Windows-aanmeldmanager (WAM):
+    # een consistente, enkele login op elk platform.
+    $option = Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue
+    if ($option -and $option.Parameters.ContainsKey('DisableLoginByWAM')) {
+        Set-MgGraphOption -DisableLoginByWAM $true
+    }
+
+    Write-Host ''
+    Write-Host "Aanmelden als klantadmin voor: $Reason" -ForegroundColor Cyan
+    Write-Host 'Gebruik een Global Administrator, of Application Administrator + Privileged Role Administrator. Er opent een browser.' -ForegroundColor Cyan
     $connect = @{ Scopes = $Scopes; NoWelcome = $true; ContextScope = 'Process'; ErrorAction = 'Stop' }
     if ($TenantId) { $connect.TenantId = $TenantId }
     Connect-MgGraph @connect | Out-Null
