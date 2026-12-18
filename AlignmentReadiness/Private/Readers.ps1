@@ -99,10 +99,15 @@ function Get-AlignmentCAPolicyOverview {
     [CmdletBinding()]
     param()
 
-    $defaults = Invoke-AlignmentGraph -Uri '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy'
-    $sd = if ($defaults.isEnabled) { 'AAN (conflicteert met Conditional Access)' } else { 'uit' }
     Write-Host ''
-    Write-Host "Security defaults: $sd" -ForegroundColor $(if ($defaults.isEnabled) { 'Yellow' } else { 'Gray' })
+    try {
+        $defaults = Invoke-AlignmentGraph -Uri '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy'
+        $sd = if ($defaults.isEnabled) { 'AAN (conflicteert met Conditional Access)' } else { 'uit' }
+        Write-Host "Security defaults: $sd" -ForegroundColor $(if ($defaults.isEnabled) { 'Yellow' } else { 'Gray' })
+    }
+    catch {
+        Write-Host "Security defaults niet uit te lezen: $($_.Exception.Message)" -ForegroundColor Red
+    }
 
     $all = @(Invoke-AlignmentGraph -Uri '/v1.0/identity/conditionalAccess/policies' -All)
     $policies = @($all | Where-Object { -not (Test-AlignmentMicrosoftManagedPolicy $_) })

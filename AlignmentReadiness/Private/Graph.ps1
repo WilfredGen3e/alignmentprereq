@@ -41,7 +41,12 @@ function Invoke-AlignmentGraph {
                     Start-Sleep -Seconds $wait
                     continue
                 }
-                throw
+                # Duidelijke melding met de reden van Graph en welke aanvraag het was.
+                $detail = Get-AlignmentGraphErrorDetail $_
+                $path = ([uri] $next).AbsolutePath
+                $exception = [System.Exception]::new("Graph $Method $path gaf $status. $detail".Trim(), $_.Exception)
+                $record = [System.Management.Automation.ErrorRecord]::new($exception, 'AlignmentGraphError', 'NotSpecified', $next)
+                $PSCmdlet.ThrowTerminatingError($record)
             }
         }
 
@@ -52,6 +57,24 @@ function Invoke-AlignmentGraph {
         }
         $next = if ($response -and $response.ContainsKey('@odata.nextLink')) { $response['@odata.nextLink'] } else { $null }
     } while ($next)
+}
+
+function Get-AlignmentGraphErrorDetail {
+    # Leest de foutcode en -tekst uit het antwoord van Graph, als die er is.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [System.Management.Automation.ErrorRecord] $ErrorRecord)
+
+    $raw = if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { $ErrorRecord.ErrorDetails.Message } else { '' }
+    if (-not $raw) { return '' }
+    try {
+        $json = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($json.error) { return "$($json.error.code): $($json.error.message)" }
+    }
+    catch {
+        Write-Verbose 'Foutdetail is geen JSON.'
+    }
+    $raw
 }
 
 function Get-AlignmentHttpStatus {
