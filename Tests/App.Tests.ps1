@@ -113,6 +113,8 @@ Describe 'New-AlignmentApp' {
             Mock Connect-AlignmentDelegated { [pscustomobject]@{ Account = 'admin@contoso.nl'; TenantId = 't1' } }
             Mock Disconnect-MgGraph { }
             Mock Connect-AlignmentTenant { }
+            if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { function global:Get-MgContext { } }
+            Mock Get-MgContext { [pscustomobject]@{ AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'Reports.Read.All', 'RoleManagement.Read.Directory', 'Policy.ReadWrite.ConditionalAccess') } }
             Mock Save-AlignmentTenantConfig { }
             Mock New-AlignmentCertificate { $script:FakeCert }
             Mock Write-Host { }
@@ -172,6 +174,41 @@ Describe 'New-AlignmentApp' {
             $app = ($script:Posted | Where-Object Uri -EQ '/v1.0/applications').Body
             $graphRoles = ($app.requiredResourceAccess | Where-Object { $_.resourceAppId -eq '00000003-0000-0000-c000-000000000000' }).resourceAccess.id
             $graphRoles | Should -Contain 'role-Policy.ReadWrite.ConditionalAccess'
+        }
+    }
+}
+
+Describe 'Invoke-AlignmentGraph bij 403' {
+    It 'haalt als app een keer een nieuw token op en probeert opnieuw' {
+        InModuleScope AlignmentReadiness {
+            if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { function global:Get-MgContext { } }
+            if (-not (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue)) { function global:Invoke-MgGraphRequest { } }
+            $script:Session = [pscustomobject]@{ TenantId = 't1' }
+            $script:Calls = 0
+            Mock Get-MgContext { [pscustomobject]@{ AuthType = 'AppOnly' } }
+            Mock Connect-AlignmentTenant { }
+            Mock Invoke-MgGraphRequest {
+                $script:Calls++
+                if ($script:Calls -eq 1) { throw 'Response status code does not indicate success: 403 (Forbidden).' }
+                @{ ok = $true }
+            }
+            (Invoke-AlignmentGraph -Uri '/v1.0/identity/conditionalAccess/policies').ok | Should -BeTrue
+            Should -Invoke Connect-AlignmentTenant -Times 1
+            $script:Session = $null
+        }
+    }
+
+    It 'probeert niet opnieuw bij een delegated login' {
+        InModuleScope AlignmentReadiness {
+            if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { function global:Get-MgContext { } }
+            if (-not (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue)) { function global:Invoke-MgGraphRequest { } }
+            $script:Session = [pscustomobject]@{ TenantId = 't1' }
+            Mock Get-MgContext { [pscustomobject]@{ AuthType = 'Delegated' } }
+            Mock Connect-AlignmentTenant { }
+            Mock Invoke-MgGraphRequest { throw 'Response status code does not indicate success: 403 (Forbidden).' }
+            { Invoke-AlignmentGraph -Uri '/v1.0/applications' } | Should -Throw '*403*'
+            Should -Invoke Connect-AlignmentTenant -Times 0
+            $script:Session = $null
         }
     }
 }

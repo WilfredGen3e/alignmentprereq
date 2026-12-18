@@ -166,22 +166,28 @@ function New-AlignmentApp {
         Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
     }
 
-    # Consent en rollen hebben even nodig voordat ze werken.
-    Write-Host 'Wachten tot de app kan inloggen (kan 1-2 minuten duren)...'
-    $deadline = (Get-Date).AddMinutes(3)
+    # Consent en rollen hebben even nodig voordat ze werken. Een token bevat alleen de rechten
+    # die actief waren bij uitgifte; daarom wachten tot alle gevraagde rechten in het token staan.
+    Write-Host 'Wachten tot de app kan inloggen met alle rechten (kan 1-3 minuten duren)...'
+    $deadline = (Get-Date).AddMinutes(5)
+    $missing = @()
     while ($true) {
         try {
             Connect-AlignmentTenant -TenantId $config.TenantId -Quiet
-            Invoke-AlignmentGraph -Uri '/v1.0/organization?$select=id' | Out-Null
-            break
+            $granted = @((Get-MgContext).Scopes)
+            $missing = @($graphPermissions | Where-Object { $granted -notcontains $_ })
+            if ($missing.Count -eq 0) { break }
+            Write-Verbose "Nog niet in token: $($missing -join ', ')"
         }
         catch {
-            if ((Get-Date) -gt $deadline) {
-                Write-Host "App is aangemaakt, maar inloggen lukt nog niet: $($_.Exception.Message). Probeer over een paar minuten optie 5." -ForegroundColor Yellow
-                return
-            }
-            Start-Sleep -Seconds 10
+            Write-Verbose "Inloggen nog niet gelukt: $($_.Exception.Message)"
         }
+        if ((Get-Date) -gt $deadline) {
+            $what = if ($missing.Count -gt 0) { "nog niet alle rechten actief ($($missing -join ', '))" } else { 'inloggen lukt nog niet' }
+            Write-Host "App is aangemaakt, maar $what. Probeer over een paar minuten optie 5." -ForegroundColor Yellow
+            return
+        }
+        Start-Sleep -Seconds 15
     }
 
     $actions = if ($config.ActionsEnabled) { 'aan' } else { 'uit' }

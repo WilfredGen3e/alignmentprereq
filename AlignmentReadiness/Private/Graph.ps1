@@ -20,6 +20,7 @@ function Invoke-AlignmentGraph {
     if ($Uri -notmatch '^https://') { $Uri = 'https://graph.microsoft.com' + $Uri }
 
     $next = $Uri
+    $refreshed = $false
     do {
         $attempt = 0
         while ($true) {
@@ -41,6 +42,13 @@ function Invoke-AlignmentGraph {
                     Start-Sleep -Seconds $wait
                     continue
                 }
+                # 403 als app: mogelijk een token van voor de laatste rechtenwijziging. Een keer vernieuwen.
+                if ($status -eq 403 -and -not $refreshed -and $script:Session -and (Test-AlignmentAppOnlyContext)) {
+                    $refreshed = $true
+                    Write-Verbose 'Graph 403: nieuw token ophalen en opnieuw proberen.'
+                    Connect-AlignmentTenant -TenantId $script:Session.TenantId -Quiet
+                    continue
+                }
                 # Duidelijke melding met de reden van Graph en welke aanvraag het was.
                 $detail = Get-AlignmentGraphErrorDetail $_
                 $path = ([uri] $next).AbsolutePath
@@ -57,6 +65,15 @@ function Invoke-AlignmentGraph {
         }
         $next = if ($response -and $response.ContainsKey('@odata.nextLink')) { $response['@odata.nextLink'] } else { $null }
     } while ($next)
+}
+
+function Test-AlignmentAppOnlyContext {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    $ctx = Get-MgContext -ErrorAction SilentlyContinue
+    [bool] ($ctx -and "$($ctx.AuthType)" -eq 'AppOnly')
 }
 
 function Get-AlignmentGraphErrorDetail {
