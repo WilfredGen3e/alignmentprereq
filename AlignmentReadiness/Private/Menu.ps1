@@ -35,7 +35,17 @@ function Get-AlignmentMenuHeader {
     param()
 
     $tenant = if ($script:Session -and $script:Session.TenantId) {
-        "$($script:Session.TenantId) (verbonden)"
+        $left = [datetime] $script:Session.Config.CertificateNotAfter - (Get-Date)
+        $until = ([datetime] $script:Session.Config.CertificateNotAfter).ToString('dd-MM HH:mm')
+        if ($left.TotalMinutes -le 0) {
+            "$($script:Session.Domain) (certificaat verlopen, kies 2)"
+        }
+        elseif ($left.TotalHours -lt 1) {
+            "$($script:Session.Domain) (certificaat verloopt om $until, kies 2 om te verlengen)"
+        }
+        else {
+            "$($script:Session.Domain) (verbonden, certificaat geldig tot $until)"
+        }
     }
     else {
         'niet verbonden'
@@ -110,4 +120,100 @@ function Read-AlignmentConfirmation {
     $answer = Read-Host "$Prompt $suffix"
     if ([string]::IsNullOrWhiteSpace($answer)) { return $Default }
     $answer.Trim().ToLowerInvariant() -in @('j', 'ja', 'y', 'yes')
+}
+
+function ConvertFrom-AlignmentSelection {
+    <#
+    .SYNOPSIS
+        Zet invoer als '2', '2,5', '1-3' of 'alle' om naar indexen (1-based). Ongeldige invoer: lege lijst.
+    #>
+    [CmdletBinding()]
+    [OutputType([int[]])]
+    param(
+        [AllowEmptyString()] [string] $Text,
+        [Parameter(Mandatory)] [int] $Count
+    )
+
+    $text = "$Text".Trim().ToLowerInvariant()
+    if (-not $text) { return @() }
+    if ($text -in @('alle', 'all', '*')) { return 1..$Count }
+
+    $result = [System.Collections.Generic.List[int]]::new()
+    foreach ($part in $text -split '[,;\s]+' | Where-Object { $_ }) {
+        if ($part -match '^(\d+)-(\d+)$') {
+            $from = [int] $Matches[1]; $to = [int] $Matches[2]
+            if ($from -gt $to) { return @() }
+            $from..$to | ForEach-Object { $result.Add($_) }
+        }
+        elseif ($part -match '^\d+$') {
+            $result.Add([int] $part)
+        }
+        else {
+            return @()
+        }
+    }
+    if ($result | Where-Object { $_ -lt 1 -or $_ -gt $Count }) { return @() }
+    @($result | Select-Object -Unique)
+}
+
+function Select-AlignmentItem {
+    <#
+    .SYNOPSIS
+        Toont items genummerd en laat de gebruiker kiezen. Met -Multiple: '2,5', '1-3' of 'alle'.
+        Geeft de gekozen items terug, of niets bij Enter.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [object[]] $Items,
+        [Parameter(Mandatory)] [string[]] $Columns,
+        [string] $Title = 'Kies',
+        [switch] $Multiple
+    )
+
+    Write-Host ''
+    $i = 0
+    foreach ($item in $Items) {
+        $i++
+        $values = foreach ($c in $Columns) { "$($item.$c)" }
+        Write-Host ('  {0,3}. {1}' -f $i, ($values -join '  |  '))
+    }
+    Write-Host ''
+
+    $hint = if ($Multiple) { "nummers (bijv. 2,5 of 1-3 of alle), Enter = annuleren" } else { "nummer, Enter = annuleren" }
+    while ($true) {
+        $answer = Read-Host "$Title ($hint)"
+        if ([string]::IsNullOrWhiteSpace($answer)) { return }
+
+        $indexes = @(ConvertFrom-AlignmentSelection -Text $answer -Count $Items.Count)
+        if ($indexes.Count -eq 0 -or (-not $Multiple -and $indexes.Count -gt 1)) {
+            Write-Host 'Ongeldige keuze, probeer opnieuw.' -ForegroundColor Yellow
+            continue
+        }
+        if ($Multiple -and $answer.Trim().ToLowerInvariant() -in @('alle', 'all', '*') -and $Items.Count -gt 1) {
+            if (-not (Read-AlignmentConfirmation -Prompt "Weet je zeker dat je alle $($Items.Count) items wilt kiezen?" -Default $false)) { continue }
+        }
+        return $indexes | ForEach-Object { $Items[$_ - 1] }
+    }
+}
+
+function Exit-AlignmentMenu {
+    # Bij afsluiten: aanbieden de app op te ruimen (standaard ja), anders alleen verbinding sluiten.
+    [CmdletBinding()]
+    param()
+
+    if (-not $script:Session) { return }
+    $config = $script:Session.Config
+    try {
+        if (Read-AlignmentConfirmation -Prompt "App voor $($config.DefaultDomain) nu verwijderen? (vraagt login als klantadmin)") {
+            Remove-AlignmentApp -Config $config -Confirm:$false
+        }
+        else {
+            Disconnect-AlignmentTenant
+            Write-Host "App blijft staan; certificaat verloopt $(([datetime] $config.CertificateNotAfter).ToString('dd-MM HH:mm'))."
+        }
+    }
+    catch {
+        Write-Host "Opruimen mislukt: $($_.Exception.Message). Probeer later optie 4." -ForegroundColor Red
+        Disconnect-AlignmentTenant
+    }
 }
