@@ -16,8 +16,34 @@ function Write-AlignmentSection {
         Write-Host "  $Empty" -ForegroundColor DarkGray
         return
     }
-    $list | Format-Table -AutoSize -Wrap | Out-Host
+    # Format-Table laat kolommen die niet in het venster passen stilzwijgend weg.
+    # Past de tabel niet, dan als lijst tonen zodat alle velden zichtbaar blijven.
+    $width = Get-AlignmentConsoleWidth
+    $table = ($list | Format-Table -AutoSize | Out-String -Width 4096) -split "`r?`n"
+    $widest = ($table | Measure-Object -Property Length -Maximum).Maximum
+    if ($widest -gt $width) {
+        Write-Host "  (te breed voor dit venster, daarom als lijst)" -ForegroundColor DarkGray
+        $list | Format-List | Out-Host
+    }
+    else {
+        $list | Format-Table -AutoSize | Out-Host
+    }
     Write-Host "  Totaal: $($list.Count)" -ForegroundColor DarkGray
+}
+
+function Get-AlignmentConsoleWidth {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+
+    try {
+        $w = $Host.UI.RawUI.WindowSize.Width
+        if ($w -gt 0) { return [int] $w }
+    }
+    catch {
+        Write-Verbose 'Vensterbreedte onbekend.'
+    }
+    120
 }
 
 function Copy-AlignmentToClipboard {
