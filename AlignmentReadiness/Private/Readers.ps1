@@ -20,6 +20,24 @@ function Write-AlignmentSection {
     Write-Host "  Totaal: $($list.Count)" -ForegroundColor DarkGray
 }
 
+function Copy-AlignmentToClipboard {
+    # Werkt op Windows en macOS; op Linux alleen als xclip/xsel/wl-copy aanwezig is.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $Text,
+        [string] $Description = 'tekst'
+    )
+
+    try {
+        Set-Clipboard -Value $Text -ErrorAction Stop
+        Write-Host "Gekopieerd naar het klembord: $Description." -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Kopieren naar het klembord lukte niet ($($_.Exception.Message)). Hier is de lijst:" -ForegroundColor Yellow
+        Write-Host $Text
+    }
+}
+
 function Read-AlignmentNumber {
     [CmdletBinding()]
     [OutputType([int])]
@@ -296,8 +314,13 @@ function Get-AlignmentSharedMailboxSignIn {
 
     $rows = Select-AlignmentSharedMailboxFinding -Mailbox $shared -UserById $byId -Days $Days -SignInKnown:$signInKnown
     $title = if ($signInKnown) { "Shared mailboxen met account aan, laatste $Days dagen niet of nooit aangemeld" } else { 'Shared mailboxen met account aan' }
+    $rows = @($rows)
     Write-AlignmentSection -Title $title -Rows $rows -Empty 'Geen shared mailboxen die hieraan voldoen.'
     Write-Host "  Gecontroleerd: $($shared.Count) shared mailbox(en)." -ForegroundColor DarkGray
+
+    if ($rows.Count -gt 0 -and (Read-AlignmentConfirmation -Prompt 'Lijst met namen naar het klembord kopieren (voor een mail aan de klant)?')) {
+        Copy-AlignmentToClipboard -Text (($rows | ForEach-Object Naam | Sort-Object) -join [Environment]::NewLine) -Description "$($rows.Count) namen"
+    }
 }
 
 function Select-AlignmentSharedMailboxFinding {
