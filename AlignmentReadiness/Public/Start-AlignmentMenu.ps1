@@ -22,6 +22,9 @@ function Start-AlignmentMenu {
         [switch] $SkipUpdateCheck
     )
 
+    # Nieuwere versie al op schijf (bijv. bijgewerkt in een eerdere sessie)? Dan die gebruiken.
+    if (Invoke-AlignmentReload) { return }
+
     [void] (Invoke-AlignmentPrerequisiteCheck -Quiet)
 
     if (-not $SkipUpdateCheck -and $env:ALIGNMENTREADINESS_NOUPDATECHECK -ne '1') {
@@ -33,7 +36,8 @@ function Start-AlignmentMenu {
             }
             if ($newer -and (Read-AlignmentConfirmation -Prompt "Versie $newer is beschikbaar (nu $(Get-AlignmentInstalledVersion)). Nu bijwerken?")) {
                 Update-AlignmentReadiness | Out-Null
-                Write-Host 'Start het menu opnieuw in een nieuwe sessie met: alignment' -ForegroundColor Green
+                if (Invoke-AlignmentReload) { return }
+                Write-Host 'Start het menu opnieuw met: alignment' -ForegroundColor Green
                 return
             }
         }
@@ -83,5 +87,8 @@ function Start-AlignmentMenu {
         Write-Host "== $($option.Label) ==" -ForegroundColor Cyan
         Invoke-AlignmentMenuOption -Option $option
         [void] (Read-Host 'Enter voor het menu')
+
+        # Na bijwerken (optie 90) direct de nieuwe versie laden; de verbinding blijft bewaard op schijf.
+        if ($option.Number -eq 90 -and (Invoke-AlignmentReload)) { return }
     }
 }

@@ -217,3 +217,23 @@ function Exit-AlignmentMenu {
         Disconnect-AlignmentTenant
     }
 }
+
+function Invoke-AlignmentReload {
+    <#
+    .SYNOPSIS
+        Staat er een nieuwere versie op schijf dan de geladen versie, dan die laden en het menu
+        daarin opnieuw starten. Geeft $true terug als dat gebeurd is.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    $newest = Get-Module -ListAvailable -Name AlignmentReadiness | Sort-Object Version -Descending | Select-Object -First 1
+    if (-not $newest -or $newest.Version -le [version] $script:Manifest.ModuleVersion) { return $false }
+
+    Write-Host "Versie $($newest.Version) laden (deze sessie gebruikte nog $($script:Manifest.ModuleVersion))..." -ForegroundColor Cyan
+    Disconnect-AlignmentTenant -KeepSession
+    $module = Import-Module $newest.Path -Force -Global -PassThru -ErrorAction Stop
+    & $module { Start-AlignmentMenu -SkipUpdateCheck }
+    $true
+}

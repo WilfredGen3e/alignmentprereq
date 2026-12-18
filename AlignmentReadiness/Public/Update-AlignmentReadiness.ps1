@@ -92,7 +92,7 @@ function Update-AlignmentReadiness {
 
     Remove-Item (Join-Path (Get-AlignmentDataPath) 'updatecheck.json') -ErrorAction SilentlyContinue
 
-    Write-Host "AlignmentReadiness $($release.Version) geinstalleerd. Laad opnieuw met: Import-Module AlignmentReadiness -Force" -ForegroundColor Green
+    Write-Host "AlignmentReadiness $($release.Version) geinstalleerd." -ForegroundColor Green
     [pscustomobject]@{
         Previous = $installed
         Current  = $release.Version
