@@ -169,8 +169,31 @@ Describe 'Select-AlignmentLicensedAdmin' {
     }
 }
 
+Describe 'Compare-AlignmentPolicySetting' {
+    It 'geeft alleen afwijkende instellingen' {
+        InModuleScope AlignmentReadiness {
+            $default = [pscustomobject]@{ Name = 'Office365 AntiPhish Default'; PhishThresholdLevel = 1; EnableSpoofIntelligence = $true; ExcludedDomains = @() }
+            $custom = [pscustomobject]@{ Name = 'Directie'; PhishThresholdLevel = 3; EnableSpoofIntelligence = $true; ExcludedDomains = @('partner.nl') }
+            $diff = @(Compare-AlignmentPolicySetting -Reference $default -Policy $custom -Setting 'PhishThresholdLevel', 'EnableSpoofIntelligence', 'ExcludedDomains')
+            $diff.Instelling | Should -Be @('PhishThresholdLevel', 'ExcludedDomains')
+            ($diff | Where-Object Instelling -EQ 'ExcludedDomains').DezePolicy | Should -Be 'partner.nl'
+            ($diff | Where-Object Instelling -EQ 'ExcludedDomains').Standaard | Should -Be '-'
+        }
+    }
+}
+
+Describe 'Get-AlignmentPolicyScope' {
+    It 'beschrijft standaard, regel en uitgeschakelde regel' {
+        InModuleScope AlignmentReadiness {
+            Get-AlignmentPolicyScope -Policy @{ IsDefault = $true } -Rule $null | Should -BeLike 'iedereen*'
+            Get-AlignmentPolicyScope -Policy @{ IsDefault = $false } -Rule $null | Should -BeLike 'geen regel*'
+            Get-AlignmentPolicyScope -Policy @{ IsDefault = $false } -Rule @{ SentToMemberOf = @('Directie'); State = 'Disabled' } | Should -Be 'groep: Directie; (regel staat uit)'
+        }
+    }
+}
+
 Describe 'Uitleesopties' {
-    It 'optie <_> vraagt een verbinding' -ForEach @(12, 13, 14, 15, 16, 17, 18, 19) {
+    It 'optie <_> vraagt een verbinding' -ForEach @(11, 12, 13, 14, 15, 16, 17, 18, 19) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }

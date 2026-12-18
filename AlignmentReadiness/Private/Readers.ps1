@@ -717,3 +717,128 @@ function Get-AlignmentLicensedAdmin {
         }
     }
 }
+
+# ---- 11. Anti-phishing -------------------------------------------------------
+
+# Instellingen die per anti-phishingpolicy vergeleken worden met de standaardpolicy.
+$script:AntiPhishSettings = @(
+    'Enabled', 'PhishThresholdLevel', 'EnableSpoofIntelligence', 'AuthenticationFailAction', 'HonorDmarcPolicy',
+    'EnableUnauthenticatedSender', 'EnableViaTag', 'EnableFirstContactSafetyTips',
+    'EnableMailboxIntelligence', 'EnableMailboxIntelligenceProtection', 'MailboxIntelligenceProtectionAction',
+    'EnableTargetedUserProtection', 'TargetedUserProtectionAction', 'TargetedUsersToProtect',
+    'EnableOrganizationDomainsProtection', 'EnableTargetedDomainsProtection', 'TargetedDomainProtectionAction', 'TargetedDomainsToProtect',
+    'EnableSimilarUsersSafetyTips', 'EnableSimilarDomainsSafetyTips', 'EnableUnusualCharactersSafetyTips',
+    'ExcludedDomains', 'ExcludedSenders'
+)
+
+function ConvertTo-AlignmentSettingText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([object] $Value)
+
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [bool]) { if ($Value) { return 'aan' } else { return 'uit' } }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        return (@($Value | ForEach-Object { "$_" }) -join ', ')
+    }
+    "$Value"
+}
+
+function Get-AlignmentPolicyScope {
+    # Op wie een Defender/EOP-policy van toepassing is, op basis van de bijbehorende regel.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([object] $Policy, [object] $Rule)
+
+    if ($Policy.IsDefault) { return 'iedereen (standaardpolicy)' }
+    if (-not $Rule) { return 'geen regel (niet actief)' }
+    $parts = @()
+    if ($Rule.SentTo) { $parts += "aan: $($Rule.SentTo -join ', ')" }
+    if ($Rule.SentToMemberOf) { $parts += "groep: $($Rule.SentToMemberOf -join ', ')" }
+    if ($Rule.RecipientDomainIs) { $parts += "domein: $($Rule.RecipientDomainIs -join ', ')" }
+    if ($Rule.ExceptIfSentTo -or $Rule.ExceptIfSentToMemberOf -or $Rule.ExceptIfRecipientDomainIs) { $parts += 'met uitzonderingen' }
+    if ("$($Rule.State)" -ne 'Enabled') { $parts += '(regel staat uit)' }
+    if ($parts.Count -eq 0) { 'regel zonder ontvangers' } else { $parts -join '; ' }
+}
+
+function Compare-AlignmentPolicySetting {
+    # Instellingen waarin een policy afwijkt van de referentie (standaardpolicy).
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [object] $Reference,
+        [Parameter(Mandatory)] [object] $Policy,
+        [Parameter(Mandatory)] [string[]] $Setting
+    )
+
+    foreach ($name in $Setting) {
+        $a = ConvertTo-AlignmentSettingText $Reference.$name
+        $b = ConvertTo-AlignmentSettingText $Policy.$name
+        if ($a -ne $b) {
+            [pscustomobject]@{
+                Policy     = $Policy.Name
+                Instelling = $name
+                Standaard  = if ($a) { $a } else { '-' }
+                DezePolicy = if ($b) { $b } else { '-' }
+            }
+        }
+    }
+}
+
+function Get-AlignmentAntiPhishOverview {
+    [CmdletBinding()]
+    param()
+
+    Assert-AlignmentExchange
+
+    $policies = @(Get-AntiPhishPolicy -ErrorAction Stop)
+    $rules = @(Get-AntiPhishRule -ErrorAction SilentlyContinue)
+    $default = $policies | Where-Object IsDefault | Select-Object -First 1
+
+    $overview = foreach ($p in $policies | Sort-Object { -not $_.IsDefault }, Name) {
+        $rule = $rules | Where-Object { $_.AntiPhishPolicy -eq $p.Name } | Select-Object -First 1
+        [pscustomobject]@{
+            Policy            = $p.Name
+            GeldtVoor         = Get-AlignmentPolicyScope -Policy $p -Rule $rule
+            Drempel           = $p.PhishThresholdLevel
+            Spoof             = ConvertTo-AlignmentSettingText $p.EnableSpoofIntelligence
+            ImpersonatieUsers = if ($p.EnableTargetedUserProtection) { "aan ($(@($p.TargetedUsersToProtect).Count))" } else { 'uit' }
+            ImpersonatieDomein = if ($p.EnableOrganizationDomainsProtection -or $p.EnableTargetedDomainsProtection) { 'aan' } else { 'uit' }
+            MailboxIntel      = ConvertTo-AlignmentSettingText $p.EnableMailboxIntelligenceProtection
+        }
+    }
+    Write-AlignmentSection -Title 'Anti-phishingpolicies' -Rows $overview
+
+    $excludes = foreach ($p in $policies) {
+        $domains = ConvertTo-AlignmentSettingText $p.ExcludedDomains
+        $senders = ConvertTo-AlignmentSettingText $p.ExcludedSenders
+        if (-not $domains -and -not $senders) { continue }
+        [pscustomobject]@{
+            Policy                 = $p.Name
+            UitgeslotenDomeinen    = $domains
+            UitgeslotenAfzenders   = $senders
+        }
+    }
+    Write-AlignmentSection -Title 'Uitgesloten (vertrouwde) domeinen en afzenders voor impersonatie' -Rows $excludes -Empty 'Geen uitgesloten domeinen of afzenders.'
+
+    if ($default) {
+        $diff = foreach ($p in $policies | Where-Object { -not $_.IsDefault }) {
+            Compare-AlignmentPolicySetting -Reference $default -Policy $p -Setting $script:AntiPhishSettings
+        }
+        Write-AlignmentSection -Title 'Afwijkingen van de standaardpolicy' -Rows $diff -Empty 'Geen andere policies, of geen afwijkingen.'
+    }
+
+    $spoof = @()
+    try {
+        $spoof = @(Get-TenantAllowBlockListSpoofItems -Action Allow -ErrorAction Stop | ForEach-Object {
+                [pscustomobject]@{
+                    GespoofdeAfzender = $_.SpoofedUser
+                    Infrastructuur    = $_.SendingInfrastructure
+                    Type              = $_.SpoofType
+                }
+            })
+    }
+    catch {
+        Write-Host "  Toegestane spoofing niet uit te lezen: $($_.Exception.Message)" -ForegroundColor DarkGray
+    }
+    Write-AlignmentSection -Title 'Tenant Allow/Block List: toegestane spoofing' -Rows $spoof -Empty 'Geen toegestane spoofing.'
+}

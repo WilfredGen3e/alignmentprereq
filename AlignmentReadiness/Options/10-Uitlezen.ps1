@@ -1,5 +1,9 @@
 # Menuopties om data uit de tenant op te vragen (read-only).
 
+Register-AlignmentMenuOption -Number 11 -Group Uitlezen -Label 'Anti-phishing: uitgesloten domeinen/afzenders en afwijkende policies' -RequiresConnection -Action {
+    Get-AlignmentAntiPhishOverview
+}
+
 Register-AlignmentMenuOption -Number 12 -Group Uitlezen -Label 'Conditional Access-policies (aan / uit / report-only)' -RequiresConnection -Action {
     Get-AlignmentCAPolicyOverview
 }
