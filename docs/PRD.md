@@ -20,18 +20,18 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 
 **Doelen**
 
-1. Per klanttenant een readiness-rapport per baseline-onderdeel: Klaar / Actie nodig / Blokkerend / Niet van toepassing.
-2. Elke bevinding noemt de getroffen objecten (users, mailboxen, apps) en een concrete remediatie.
-3. Checks zijn gekoppeld aan de Inforcer-baselinepolicy waar ze bij horen.
-4. Nieuwe checks toevoegen is één bestand plus metadata, zonder de kern aan te passen.
-5. Toegang per tenant via een tijdelijke app-registratie die de module zelf aanmaakt, met een IP-gebonden CA-policy afschermt en na afloop weer verwijdert.
+1. Een interactief menu in PowerShell waarin je met cijfers kiest welke data je opvraagt of welke actie je uitvoert; resultaat verschijnt direct in de console.
+2. Per klanttenant inzicht in wat veilig aan kan: CA-readiness, MFA-registratie, legacy auth, Entra sign-in- en auditlogs, Exchange anti-spam- en forwardinginstellingen.
+3. Gerichte opschoonacties (eerst: uitgeschakelde CA-policies verwijderen) waarbij je zelf selecteert wat weg mag, nooit alles tegelijk.
+4. Toegang via een app-registratie die de module na één keer aanmelden als klantadmin zelf aanmaakt, met een IP-gebonden CA-policy afschermt en weer verwijdert.
+5. Nieuwe checks en acties toevoegen is één bestand plus metadata; ze verschijnen automatisch in het menu.
 6. Installeren met één sh-script en updaten vanuit de GitHub-repository met één commando.
 
 **Non-goals**
 
-- Checks wijzigen niets in de klanttenant. Alleen de app-beheerfuncties schrijven, en die ruimen hun eigen objecten weer op.
-- Geen vervanging van Inforcer: de module adviseert, Inforcer alignt.
-- Geen dashboard of dataopslag; output is een rapportbestand.
+- Geen automatische wijzigingen: elke schrijfactie vraagt om selectie en bevestiging.
+- Geen vervanging van Inforcer: de module adviseert en ruimt gericht op, Inforcer alignt.
+- Geen dashboard of dataopslag in v1; output is de console (HTML en JSON later).
 - Geen koppelingen met andere tools in v1.
 - Geen check op de baseline tenant zelf.
 
@@ -45,10 +45,11 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 
 **Voorbeeldflow**
 
-1. `New-AlignmentApp -TenantId contoso.onmicrosoft.com -AllowedIp 203.0.113.10` — engineer meldt zich eenmalig delegated aan; app, certificaat en CA-policy worden aangemaakt.
-2. `Invoke-AlignmentReadiness -TenantId contoso.onmicrosoft.com -Baseline Tier0` — verbindt app-only met het certificaat en draait de checks.
-3. Rapport (HTML + JSON) wordt weggeschreven; samenvatting verschijnt in de console.
-4. `Remove-AlignmentApp -TenantId contoso.onmicrosoft.com` — verwijdert CA-policy, named location, app en certificaat.
+1. `Start-AlignmentMenu -TenantId contoso.onmicrosoft.com` opent het menu.
+2. Optie 1: engineer meldt zich één keer aan als klantadmin; de module maakt app, certificaat en (optie 2) de IP-gebonden CA-policy aan.
+3. Vanaf dat moment werkt de module app-only: optie 12 toont de CA-policies, optie 15 de anti-spam allow lists, optie 16 de forwardinginstellingen.
+4. Optie 20 toont de uitgeschakelde CA-policies genummerd; de engineer kiest `2,5`, bevestigt, en alleen die twee worden verwijderd.
+5. Optie 4 verwijdert aan het eind de app, de CA-policy en het certificaat.
 
 ## Authenticatie en toegang
 
@@ -56,22 +57,21 @@ De module maakt per klanttenant een tijdelijke app-registratie aan, draait de ch
 
 **Levenscyclus**
 
-1. Engineer meldt zich delegated aan op de klanttenant met zijn partneraccount (GDAP). Dit is alleen nodig voor aanmaken en verwijderen.
-2. `New-AlignmentApp` maakt een single-tenant app met service principal, kent read-only applicatierechten toe, geeft admin consent en uploadt de publieke sleutel van een lokaal gegenereerd certificaat.
-3. `Add-AlignmentAppIpRestriction` maakt een named location met het toegestane IP-adres en een CA-policy die de app vanaf elk ander adres blokkeert.
-4. Checks draaien app-only via `Connect-AlignmentTenant`.
+1. Engineer meldt zich één keer delegated aan met een admin-account van de klant (of via GDAP). Dit is alleen nodig voor aanmaken en verwijderen van de app.
+2. In die sessie maakt `New-AlignmentApp` een single-tenant app met service principal, kent de applicatierechten toe, geeft admin consent en uploadt de publieke sleutel van een lokaal gegenereerd certificaat.
+3. In dezelfde sessie maakt `Add-AlignmentAppIpRestriction` een named location met het toegestane IP-adres en een CA-policy die de app vanaf elk ander adres blokkeert.
+4. Daarna werkt alles app-only via `Connect-AlignmentTenant`: uitlezen en de gekozen acties.
 5. `Remove-AlignmentApp` verwijdert CA-policy, named location, roltoewijzing, app en het lokale certificaat.
 
-**Applicatierechten (read-only)**
+**Applicatierechten**
 
-- Microsoft Graph: `Policy.Read.All`, `Directory.Read.All`, `AuditLog.Read.All`, `UserAuthenticationMethod.Read.All`, `Reports.Read.All`, `RoleManagement.Read.Directory`.
+- Lezen (Graph): `Policy.Read.All`, `Directory.Read.All`, `AuditLog.Read.All`, `UserAuthenticationMethod.Read.All`, `Reports.Read.All`, `RoleManagement.Read.Directory`.
+- Schrijven (Graph): `Policy.ReadWrite.ConditionalAccess`, nodig voor het verwijderen van CA-policies. Alleen toekennen als de engineer bij aanmaken kiest voor de actiemodus (`-EnableActions`).
 - Exchange Online: `Exchange.ManageAsApp` plus de Entra-rol Global Reader op de service principal.
 
-**Delegated rollen voor aanmaken en opruimen (te valideren in onze GDAP-relaties)**
+**Rechten van de klantadmin bij aanmaken**
 
-- Application Administrator: app en service principal.
-- Privileged Role Administrator: admin consent voor applicatierechten en toewijzen van Global Reader.
-- Conditional Access Administrator: named location en CA-policy.
+Global Administrator volstaat. Minimaal nodig: Application Administrator (app), Privileged Role Administrator (admin consent en roltoewijzing) en Conditional Access Administrator (named location en CA-policy).
 
 **Beperking IP-afscherming**
 
@@ -94,6 +94,7 @@ Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, a
 | `Get-AlignmentApp` | Status tonen en achtergebleven apps vinden | `-TenantId` |
 | `Remove-AlignmentApp` | Alle aangemaakte objecten opruimen | `-TenantId`, `-WhatIf` |
 | `Connect-AlignmentTenant` | App-only verbinden met Graph en Exchange Online | `-TenantId` |
+| `Start-AlignmentMenu` | Interactief menu met genummerde opties, uitvoer in de console | `-TenantId` |
 
 **install.sh**
 
@@ -137,17 +138,62 @@ Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, a
 - GitHub Actions: PSScriptAnalyzer, Pester, controle dat manifestversie en tag gelijk zijn, release-zip bouwen.
 - Geen tenant-ID’s, certificaten of rapporten in de repo (`.gitignore`).
 
+## Interactief menu
+
+`Start-AlignmentMenu` toont een genummerd menu; je kiest met een cijfer en krijgt het resultaat direct als tabel in de console.
+
+```text
+AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, IP-afscherming: aan)
+
+ Toegang
+   1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
+   2. IP-afscherming toevoegen of wijzigen
+   3. Status app en verbinding
+   4. App-registratie verwijderen
+
+ Uitlezen
+  10. Sign-in logs (filter op user, app, periode, legacy auth)
+  11. Audit logs (filter op activiteit en periode)
+  12. Conditional Access-policies (aan / uit / report-only)
+  13. MFA-registratie (alleen voice/SMS, geen methode)
+  14. Admins met licenties
+  15. Anti-spam: toegestane domeinen en adressen
+  16. Outbound spam: automatische forwarding
+
+ Acties
+  20. Uitgeschakelde CA-policies verwijderen (selectie)
+
+   0. Afsluiten
+
+Keuze:
+```
+
+**Gedrag**
+
+- Na elke optie keert het menu terug; filters (periode, user) worden gevraagd met een standaardwaarde, bijv. 7 dagen.
+- Elke optie is ook direct aan te roepen als functie (bijv. `Get-AlignmentCAPolicy`), zodat het menu alleen een schil is.
+- Optie 1 en 2 vragen om een delegated login; alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
+- Nummering per groep (1–9 toegang, 10–19 uitlezen, 20+ acties) laat ruimte voor uitbreiding zonder hernummeren.
+
+**Acties: selecteren en bevestigen**
+
+1. De module toont de kandidaten genummerd, bijv. alle CA-policies met state `disabled`, met naam, laatst gewijzigd en ID.
+2. Je kiest nummers (`2,5` of `1-3`); `alle` vraagt een extra bevestiging.
+3. De module toont wat er weggaat en vraagt `ja` om door te gaan.
+4. Vóór verwijderen wordt elke policy als JSON lokaal opgeslagen, zodat hij terug te zetten is.
+5. De eigen IP-afschermingspolicy van de module wordt nooit als kandidaat getoond. Report-only policies tellen niet als uitgeschakeld.
+
 ## Architectuur en check-framework
 
 Elke check is een los bestand met metadata; de kern verbindt, laadt de checks voor de gekozen tier, draait ze en bundelt de uitkomst in één resultaatmodel.
 
 ```mermaid
 flowchart LR
-  A[Invoke-AlignmentReadiness<br/>-TenantId, -Baseline Tier0] --> B[Connect + preflight<br/>app-only met certificaat]
-  B --> C[Check-loader<br/>Checks/*.ps1 met metadata]
-  C --> D[Checks read-only<br/>Graph + Exchange Online]
+  A[Start-AlignmentMenu<br/>keuze met cijfers] --> B[Connect + preflight<br/>app-only met certificaat]
+  B --> C[Optie-loader<br/>Checks/ en Actions/]
+  C --> D[Checks en acties<br/>Graph + Exchange Online]
   D --> E[Resultaatmodel<br/>status, objecten, remediatie]
-  E --> F[Reporters<br/>HTML-rapport en JSON]
+  E --> F[Output<br/>PowerShell-console]
 ```
 
 Het verdict per baseline-onderdeel is de zwaarste status van de checks die eraan gekoppeld zijn.
@@ -159,10 +205,11 @@ alignmentprereq/
   install.sh
   AlignmentReadiness/
     AlignmentReadiness.psd1 / .psm1
-    Public/     Invoke-AlignmentReadiness, Connect-AlignmentTenant, Update-AlignmentReadiness,
+    Public/     Start-AlignmentMenu, Invoke-AlignmentReadiness, Connect-AlignmentTenant, Update-AlignmentReadiness,
                 New-AlignmentApp, Add-AlignmentAppIpRestriction, Get-AlignmentApp, Remove-AlignmentApp
     Private/    Invoke-GraphPaged, Test-Prerequisites, New-CheckResult, Get-LocalConfig
-    Checks/     CA-001.AdminsWithLicenses.ps1, CA-002.LegacyAuthUsage.ps1, ...
+    Checks/     CA-001.AdminsWithLicenses.ps1, EXO-001.AntiSpamAllowLists.ps1, ...
+    Actions/    CA-ACT-01.RemoveDisabledCAPolicies.ps1
     Reporters/  Html.ps1, Json.ps1
     Mappings/   InforcerBaseline.json
   Tests/
@@ -201,68 +248,75 @@ alignmentprereq/
 
 ## Initiële check-catalogus
 
-De eerste set richt zich op Conditional Access en MFA uit Tier 0; de catalogus groeit per baseline-onderdeel.
+De eerste set dekt Conditional Access, MFA, Entra-logs en Exchange anti-spam; elke regel is een menuoptie of onderdeel daarvan.
 
-| ID | Check | Raakt baseline-onderdeel | Bron | Blokkerend als |
+| ID | Check of actie | Waarom | Bron | Signaal |
 | --- | --- | --- | --- | --- |
-| CA-001 | Admins met licenties | Sign-in frequency / periodieke herauthenticatie voor admins | Graph: roleAssignments + assignedLicenses | Een lid van een privileged rol heeft een licentie met mailbox/Teams |
-| CA-002 | Legacy authenticatie in gebruik | Block legacy authentication | Graph: signIns (clientAppUsed, 30 dagen) | Succesvolle legacy sign-ins in de periode |
-| CA-003 | SMTP AUTH ingeschakeld | Block legacy authentication | EXO: Get-TransportConfig, Get-CASMailbox | Org- of mailboxniveau SMTP AUTH aan, met gebruik |
-| MFA-001 | Alleen voice/SMS als MFA | Authentication strength / Authenticator verplicht | Graph: userRegistrationDetails | User heeft geen sterkere methode geregistreerd |
+| CA-001 | Admins met licenties | Sign-in frequency voor admins | Graph: roleAssignments + assignedLicenses | Lid van een privileged rol met licentie voor mailbox/Teams |
+| CA-002 | Legacy authenticatie in gebruik | Block legacy authentication | Graph: signIns (clientAppUsed) | Succesvolle legacy sign-ins in de periode |
+| CA-003 | SMTP AUTH ingeschakeld | Block legacy authentication | EXO: Get-TransportConfig, Get-CASMailbox | SMTP AUTH aan op org- of mailboxniveau |
+| CA-004 | Break-glass accounts | Exclusions in alle CA-policies | Graph: users + CA-policies | Geen break-glass of niet uitgesloten |
+| CA-005 | Overzicht CA-policies en security defaults | Startpunt alignment | Graph: conditionalAccessPolicies, security defaults | Security defaults aan; per policy state aan / uit / report-only |
+| CA-ACT-01 | Uitgeschakelde CA-policies verwijderen | Opschonen vóór alignment | Graph: conditionalAccessPolicies (DELETE) | Alleen geselecteerde policies met state disabled |
+| MFA-001 | Alleen voice/SMS als MFA | Authentication strength | Graph: userRegistrationDetails | Geen sterkere methode geregistreerd |
 | MFA-002 | Users zonder MFA-registratie | Require MFA for all users | Graph: userRegistrationDetails | Actieve, gelicentieerde users zonder methode |
-| CA-004 | Break-glass accounts | Alle CA-policies (exclusions) | Graph: users + CA-policies | Geen break-glass gevonden of niet uitgesloten |
-| CA-005 | Bestaande CA-policies en security defaults | Alle CA-policies | Graph: conditionalAccessPolicies, identitySecurityDefaultsEnforcementPolicy | Security defaults aan (conflicteert met CA) |
-| CA-006 | Service-/gedeelde accounts die interactief inloggen | Require MFA for all users | Graph: signIns, users | Accounts zonder MFA met regelmatige sign-ins |
-| LIC-001 | Entra ID P1/P2 aanwezig | Alle CA-policies | Graph: subscribedSkus | Geen P1: CA niet mogelijk |
+| LOG-001 | Sign-in logs | Analyse vóór CA-wijziging | Graph: auditLogs/signIns | Filter op user, app, periode, client app |
+| LOG-002 | Audit logs | Wie wijzigde wat | Graph: auditLogs/directoryAudits | Filter op activiteit en periode |
+| EXO-001 | Anti-spam allow lists | Gewhiteliste domeinen en adressen omzeilen filtering | EXO: Get-HostedContentFilterPolicy (AllowedSenderDomains, AllowedSenders) en bijbehorende rules | Elke policy met allowed domains of adressen, plus op wie de policy van toepassing is |
+| EXO-002 | Whitelisting buiten anti-spam | Zelfde effect via andere route | EXO: Get-TenantAllowBlockListItems, Get-TransportRule (SetSCL -1) | Allow-entries en mailflowregels die spamfilter overslaan |
+| EXO-003 | Automatische forwarding via outbound policy | Datalekrisico | EXO: Get-HostedOutboundSpamFilterPolicy (AutoForwardingMode), Get-HostedOutboundSpamFilterRule | Policies met forwarding `On` en de afzenders/domeinen waarvoor ze gelden |
+| EXO-004 | Mailboxen die daadwerkelijk forwarden | Koppelt policy aan praktijk | EXO: Get-Mailbox (ForwardingSmtpAddress, ForwardingAddress) | Mailboxen met forwarding, intern of extern |
+| LIC-001 | Entra ID P1/P2 en Workload ID Premium | Bepaalt wat mogelijk is | Graph: subscribedSkus | Geen P1: CA niet mogelijk; geen Workload ID: geen IP-afscherming |
 
 Statussen per check: **Klaar**, **Actie nodig** (kan aan na kleine fix), **Blokkerend** (niet aanzetten), **Niet van toepassing**, **Niet uitgevoerd** (rechten of licentie ontbreken).
 
 ## Rapportage en output
 
-Elke run levert een HTML-rapport voor mensen en JSON met dezelfde data voor verdere verwerking.
+In v1 komt alle uitvoer als tabel in de PowerShell-console; bestanden volgen later.
 
-- **HTML-rapport**: kop met tenant, datum, baseline-tier en gebruikte rechten; per baseline-onderdeel een verdict (“Kan aan” / “Eerst actie” / “Niet aanzetten”) met de onderliggende checks, getroffen objecten (inklapbaar) en remediatie.
-- **JSON**: volledige resultaten volgens het resultaatmodel, versie van module en checks, inclusief ruwe aantallen.
-- **Console**: tabel met CheckId, status en aantal getroffen objecten.
+- **Console**: `Format-Table` met de belangrijkste kolommen, gesorteerd op relevantie; bij veel rijen de eerste 50 plus een telling.
+- **Objecten**: elke functie geeft PowerShell-objecten terug, zodat `| Export-Csv` of `| Out-GridView` (Windows) direct werkt.
+- **Later**: HTML-rapport en JSON per tenant op basis van hetzelfde resultaatmodel.
 
-Persoonsgegevens (UPN’s) staan alleen in de getroffen-objecten-lijst; met `-Anonymize` worden ze vervangen door aantallen.
+Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg behalve de JSON-back-up van verwijderde CA-policies.
 
 ## Non-functionele eisen
 
 | Eis | Invulling |
 | --- | --- |
-| Checks read-only | Checks gebruiken alleen Get-/List-calls; een Pester-test faalt als een check een Set-/New-/Remove-cmdlet of POST/PATCH/DELETE bevat |
-| Schrijfacties beperkt | Alleen de app-beheerfuncties schrijven in de klanttenant, ondersteunen `-WhatIf` en raken alleen objecten met het herkenningsmerk |
+| Uitlezen read-only | Opties 10–19 gebruiken alleen Get-/List-calls; een Pester-test faalt als zo’n functie een Set-/New-/Remove-cmdlet of POST/PATCH/DELETE bevat |
+| Schrijfacties gecontroleerd | Alleen app-beheer en opties 20+ schrijven; altijd selectie, bevestiging, `-WhatIf`-ondersteuning en back-up vóór verwijderen |
+| Minimale rechten | Schrijfrecht op CA (`Policy.ReadWrite.ConditionalAccess`) alleen met `-EnableActions` |
 | Platform | PowerShell 7.4+ op macOS en Linux (install.sh); Windows werkt met handmatige installatie |
-| Performance | Eén tenant in onder de 5 minuten bij \~1.000 users; Graph-paging, server-side filters op sign-in logs |
+| Performance | Een menuoptie geeft binnen 30 seconden resultaat bij \~1.000 users; Graph-paging en server-side filters |
 | Throttling | Retry met backoff op 429/503 via één gedeelde helper |
-| Foutafhandeling | Een falende check stopt de run niet; status “Niet uitgevoerd” met foutmelding |
+| Foutafhandeling | Een falende optie geeft een melding en keert terug naar het menu |
 | Secrets | Geen client secrets; certificaatsleutel alleen lokaal; geen tokens op schijf |
-| Logging | Transcript per run met tenant, app-ID, scopes en duur per check |
+| Logging | Transcript per sessie met tenant, app-ID en uitgevoerde opties en acties |
 | Kwaliteit | PSScriptAnalyzer schoon; Pester-tests met gemockte API-responses |
-| Versiebeheer | Semver, releases via tags in GitHub; checks hebben een eigen versie |
+| Versiebeheer | Semver, releases via tags in GitHub |
 
 ## Fasering en milestones
 
-Fase 1 t/m 3 vormen het eerste raamwerk; de checks bouwen daarop voort.
+Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 
 1. **Repo en installatie**: repo-structuur, manifest, `install.sh`, `Update-AlignmentReadiness`, GitHub Actions en eerste release `v0.1.0`.
-2. **App-beheer**: `New-AlignmentApp`, `Get-AlignmentApp`, `Remove-AlignmentApp` en `Connect-AlignmentTenant`; testen op een eigen testtenant inclusief volledig opruimen.
+2. **App-beheer en menu**: `Start-AlignmentMenu` met opties 1–4, `New-`/`Get-`/`Remove-AlignmentApp` en `Connect-AlignmentTenant`; testen op een eigen testtenant inclusief volledig opruimen.
 3. **IP-afscherming**: `Add-AlignmentAppIpRestriction` met licentiecheck op Workload ID Premium; testen dat de app vanaf een ander IP-adres wordt geblokkeerd.
-4. **Check-framework**: check-loader, resultaatmodel, JSON-output en `Invoke-AlignmentReadiness`.
-5. **Eerste drie checks**: CA-001 (admins met licenties), CA-002 (legacy auth) en MFA-001 (alleen voice/SMS) met Pester-tests.
-6. **Rapportage en uitbreiding**: HTML-rapport, overige checks uit de catalogus, koppeling op Inforcer-policynamen.
+4. **Eerste uitleesopties**: 12 (CA-policies), 15 (anti-spam allow lists) en 16 (outbound forwarding).
+5. **Eerste actie**: 20 (uitgeschakelde CA-policies verwijderen) met selectie, bevestiging en back-up.
+6. **Uitbreiden**: logs (10, 11), MFA (13), admins met licenties (14), daarna HTML/JSON-rapportage.
 
 ## Risico’s en open vragen
 
 **Risico’s**
 
+- De app krijgt met `-EnableActions` schrijfrecht op Conditional Access. Misbruik daarvan kan een tenant openzetten; IP-afscherming, korte certificaatgeldigheid en direct verwijderen na gebruik zijn daarom geen luxe.
 - Veel klanten hebben geen Workload ID Premium; dan is de IP-gebonden CA-policy niet mogelijk.
-- Onze GDAP-relaties bevatten mogelijk niet de rollen voor aanmaken en opruimen (Privileged Role Administrator, Conditional Access Administrator).
 - Een app blijft achter als `Remove-AlignmentApp` niet draait. `Get-AlignmentApp`, het herkenningsmerk en een korte certificaatgeldigheid beperken de schade.
 - Consent en de Exchange-roltoewijzing kunnen enkele minuten nodig hebben voordat ze werken.
-- Klanten zonder Entra ID P1 leveren geen sign-in logs; legacy-auth-checks zijn daar minder betrouwbaar. De retentie van 30 dagen kan zelden gebruikte clients missen.
-- Rapporten bevatten persoonsgegevens; ze horen niet in de repository.
+- Klanten zonder Entra ID P1 leveren geen sign-in logs via Graph; de retentie van 30 dagen kan zelden gebruikte clients missen.
+- Verwijderde CA-policies zijn alleen terug te zetten via de lokale JSON-back-up.
 
 **Open vragen**
 
