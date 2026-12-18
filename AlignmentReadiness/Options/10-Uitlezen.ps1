@@ -25,3 +25,8 @@ Register-AlignmentMenuOption -Number 18 -Group Uitlezen -Label 'Legacy authentic
     $days = Read-AlignmentNumber -Prompt 'Hoeveel dagen terugkijken (max. 30)?' -Default 30
     Get-AlignmentLegacyAuthUsage -Days ([math]::Min($days, 30))
 }
+
+Register-AlignmentMenuOption -Number 19 -Group Uitlezen -Label 'Gastaccounts: lang niet of nooit aangemeld' -RequiresConnection -Action {
+    $days = Read-AlignmentNumber -Prompt 'Niet aangemeld in de laatste hoeveel dagen?' -Default 90
+    Get-AlignmentInactiveGuest -Days $days
+}

@@ -581,3 +581,60 @@ function Get-AlignmentVoiceCallUsage {
     }
     Write-Host "  Gecontroleerd: $($registrations.Count) gebruiker(s)." -ForegroundColor DarkGray
 }
+
+# ---- 19. Inactieve gastaccounts ----------------------------------------------
+
+function Select-AlignmentInactiveGuest {
+    # Gasten zonder aanmelding (interactief of niet-interactief) in de laatste N dagen, of nooit.
+    [CmdletBinding()]
+    param(
+        [object[]] $Guest = @(),
+        [int] $Days = 90,
+        [datetime] $Now = (Get-Date)
+    )
+
+    $cutoff = $Now.AddDays(-$Days)
+    foreach ($g in $Guest) {
+        $a = $g.signInActivity
+        $interactive = if ($a) { $a.lastSignInDateTime }
+        $nonInteractive = if ($a) { $a.lastNonInteractiveSignInDateTime }
+        $last = @($interactive, $nonInteractive | Where-Object { $_ } | ForEach-Object { [datetime] $_ }) |
+            Sort-Object -Descending | Select-Object -First 1
+        if ($last -and $last -ge $cutoff) { continue }
+
+        [pscustomobject]@{
+            Naam                   = $g.displayName
+            Mail                   = $g.mail
+            Uitnodiging            = switch ("$($g.externalUserState)") { 'Accepted' { 'geaccepteerd' } 'PendingAcceptance' { 'niet geaccepteerd' } default { "$($g.externalUserState)" } }
+            AccountAan             = if ($g.accountEnabled) { 'ja' } else { 'nee' }
+            Aangemaakt             = Format-AlignmentDate $g.createdDateTime
+            LaatsteInteractief     = if ($interactive) { Format-AlignmentDate $interactive } else { 'nooit' }
+            LaatsteNietInteractief = if ($nonInteractive) { Format-AlignmentDate $nonInteractive } else { 'nooit' }
+            SortKey                = if ($last) { $last } else { [datetime]::MinValue }
+        }
+    }
+}
+
+function Get-AlignmentInactiveGuest {
+    [CmdletBinding()]
+    param([int] $Days = 90)
+
+    $select = 'id,displayName,mail,userPrincipalName,accountEnabled,createdDateTime,externalUserState,signInActivity'
+    try {
+        $guests = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$filter=userType eq 'Guest'&`$select=$select&`$top=999" -All)
+    }
+    catch {
+        if ((Get-AlignmentHttpStatus $_) -eq 403) { throw 'Aanmeldgegevens niet beschikbaar. Dit vereist Entra ID P1 in de tenant.' }
+        throw
+    }
+
+    $rows = @(Select-AlignmentInactiveGuest -Guest $guests -Days $Days |
+            Sort-Object SortKey, Naam | Select-Object * -ExcludeProperty SortKey)
+    Write-AlignmentSection -Title "Gastaccounts zonder aanmelding in de laatste $Days dagen (of nooit)" -Rows $rows -Empty 'Geen inactieve gastaccounts.'
+    Write-Host "  Gecontroleerd: $($guests.Count) gastaccount(s)." -ForegroundColor DarkGray
+
+    if ($rows.Count -gt 0 -and (Read-AlignmentConfirmation -Prompt 'Lijst (naam en mailadres) naar het klembord kopieren?')) {
+        $text = ($rows | ForEach-Object { if ($_.Mail) { "$($_.Naam) <$($_.Mail)>" } else { $_.Naam } }) -join [Environment]::NewLine
+        Copy-AlignmentToClipboard -Text $text -Description "$($rows.Count) gastaccounts"
+    }
+}

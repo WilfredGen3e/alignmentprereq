@@ -139,8 +139,26 @@ Describe 'Select-AlignmentVoiceFinding' {
     }
 }
 
+Describe 'Select-AlignmentInactiveGuest' {
+    It 'toont gasten die lang niet of nooit zijn aangemeld' {
+        InModuleScope AlignmentReadiness {
+            $now = [datetime] '2026-12-18T12:00:00'
+            $g = @(
+                @{ displayName = 'Nooit'; mail = 'n@ext.nl'; accountEnabled = $true; externalUserState = 'PendingAcceptance'; createdDateTime = '2026-01-01T00:00:00Z'; signInActivity = $null }
+                @{ displayName = 'Actief'; mail = 'a@ext.nl'; accountEnabled = $true; externalUserState = 'Accepted'; createdDateTime = '2025-01-01T00:00:00Z'; signInActivity = @{ lastSignInDateTime = '2026-12-01T00:00:00Z' } }
+                @{ displayName = 'NietInteractiefActief'; mail = 'b@ext.nl'; accountEnabled = $true; externalUserState = 'Accepted'; createdDateTime = '2025-01-01T00:00:00Z'; signInActivity = @{ lastSignInDateTime = '2025-01-01T00:00:00Z'; lastNonInteractiveSignInDateTime = '2026-12-10T00:00:00Z' } }
+                @{ displayName = 'Oud'; mail = 'o@ext.nl'; accountEnabled = $false; externalUserState = 'Accepted'; createdDateTime = '2024-01-01T00:00:00Z'; signInActivity = @{ lastSignInDateTime = '2026-06-01T00:00:00Z' } }
+            )
+            $rows = @(Select-AlignmentInactiveGuest -Guest $g -Days 90 -Now $now)
+            @($rows.Naam | Sort-Object) | Should -Be @('Nooit', 'Oud')
+            ($rows | Where-Object Naam -EQ 'Nooit').Uitnodiging | Should -Be 'niet geaccepteerd'
+            ($rows | Where-Object Naam -EQ 'Oud').AccountAan | Should -Be 'nee'
+        }
+    }
+}
+
 Describe 'Uitleesopties' {
-    It 'optie <_> vraagt een verbinding' -ForEach @(12, 13, 15, 16, 17, 18) {
+    It 'optie <_> vraagt een verbinding' -ForEach @(12, 13, 15, 16, 17, 18, 19) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }
