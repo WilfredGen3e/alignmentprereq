@@ -75,8 +75,32 @@ Describe 'Select-AlignmentSharedMailboxFinding' {
     }
 }
 
+Describe 'Group-AlignmentLegacySignIn' {
+    It 'groepeert per gebruiker en protocol, geslaagd eerst' {
+        InModuleScope AlignmentReadiness {
+            $s = @(
+                @{ userPrincipalName = 'a@x.nl'; clientAppUsed = 'IMAP4'; createdDateTime = '2026-12-01T10:00:00Z'; ipAddress = '1.1.1.1'; status = @{ errorCode = 50126 } }
+                @{ userPrincipalName = 'a@x.nl'; clientAppUsed = 'IMAP4'; createdDateTime = '2026-12-02T10:00:00Z'; ipAddress = '1.1.1.2'; status = @{ errorCode = 50126 } }
+                @{ userPrincipalName = 'scan@x.nl'; clientAppUsed = 'Authenticated SMTP'; createdDateTime = '2026-12-03T10:00:00Z'; ipAddress = '2.2.2.2'; status = @{ errorCode = 0 } }
+            )
+            $rows = @(Group-AlignmentLegacySignIn -SignIn $s)
+            $rows.Count | Should -Be 2
+            $rows[0].Gebruiker | Should -Be 'scan@x.nl'
+            $rows[0].Geslaagd | Should -Be 1
+            $rows[1].Mislukt | Should -Be 2
+            $rows[1].LaatsteIP | Should -Be '1.1.1.2'
+        }
+    }
+
+    It 'geeft niets bij geen aanmeldingen' {
+        InModuleScope AlignmentReadiness {
+            @(Group-AlignmentLegacySignIn -SignIn @()).Count | Should -Be 0
+        }
+    }
+}
+
 Describe 'Uitleesopties' {
-    It 'optie <_> vraagt een verbinding' -ForEach @(12, 15, 16, 17) {
+    It 'optie <_> vraagt een verbinding' -ForEach @(12, 15, 16, 17, 18) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }

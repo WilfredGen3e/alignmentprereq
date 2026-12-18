@@ -16,3 +16,8 @@ Register-AlignmentMenuOption -Number 17 -Group Uitlezen -Label 'Shared mailboxen
     $days = Read-AlignmentNumber -Prompt 'Niet aangemeld in de laatste hoeveel dagen?' -Default 30
     Get-AlignmentSharedMailboxSignIn -Days $days
 }
+
+Register-AlignmentMenuOption -Number 18 -Group Uitlezen -Label 'Legacy authenticatie: gebruik (sign-in logs) en SMTP AUTH' -RequiresConnection -Action {
+    $days = Read-AlignmentNumber -Prompt 'Hoeveel dagen terugkijken (max. 30)?' -Default 30
+    Get-AlignmentLegacyAuthUsage -Days ([math]::Min($days, 30))
+}

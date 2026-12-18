@@ -359,3 +359,103 @@ function Select-AlignmentSharedMailboxFinding {
         }
     }
 }
+
+# ---- 18. Legacy authenticatie ------------------------------------------------
+
+# Waarden van clientAppUsed in de sign-in logs die legacy (basic) authenticatie zijn.
+$script:LegacyClientApps = @(
+    'Authenticated SMTP'
+    'Autodiscover'
+    'Exchange ActiveSync'
+    'Exchange Online PowerShell'
+    'Exchange Web Services'
+    'IMAP4'
+    'MAPI Over HTTP'
+    'Offline Address Book'
+    'Other clients'
+    'Outlook Anywhere (RPC over HTTP)'
+    'Outlook Service'
+    'POP3'
+    'Reporting Web Services'
+    'Universal Outlook'
+)
+
+function Get-AlignmentLegacySignIn {
+    # Haalt legacy sign-ins op; eerst met serverfilter, anders alles in de periode en lokaal filteren.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [int] $Days)
+
+    $since = [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $select = 'createdDateTime,userPrincipalName,userDisplayName,clientAppUsed,ipAddress,status,appDisplayName'
+    $apps = ($script:LegacyClientApps | ForEach-Object { "clientAppUsed eq '$_'" }) -join ' or '
+
+    try {
+        $uri = "/v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since and ($apps)&`$select=$select&`$top=999"
+        return @(Invoke-AlignmentGraph -Uri $uri -All)
+    }
+    catch {
+        $status = Get-AlignmentHttpStatus $_
+        if ($status -eq 403) { throw 'Geen toegang tot de sign-in logs. Dit vereist Entra ID P1 in de tenant.' }
+        if ($status -ne 400) { throw }
+        Write-Verbose 'Serverfilter op clientAppUsed niet geaccepteerd; lokaal filteren.'
+    }
+
+    Write-Host 'Alle aanmeldingen in de periode ophalen en lokaal filteren (kan even duren)...' -ForegroundColor DarkGray
+    $uri = "/v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since&`$select=$select&`$top=999"
+    @(Invoke-AlignmentGraph -Uri $uri -All | Where-Object { $script:LegacyClientApps -contains $_.clientAppUsed })
+}
+
+function Group-AlignmentLegacySignIn {
+    # Een regel per gebruiker + protocol, gesorteerd op geslaagde aanmeldingen.
+    [CmdletBinding()]
+    param([object[]] $SignIn = @())
+
+    $SignIn | Group-Object { "$($_.userPrincipalName)|$($_.clientAppUsed)" } | ForEach-Object {
+        $items = @($_.Group)
+        $ok = @($items | Where-Object { $_.status -and [int] $_.status.errorCode -eq 0 })
+        $last = $items | Sort-Object { [datetime] $_.createdDateTime } -Descending | Select-Object -First 1
+        [pscustomobject]@{
+            Gebruiker  = $items[0].userPrincipalName
+            Protocol   = $items[0].clientAppUsed
+            Geslaagd   = $ok.Count
+            Mislukt    = $items.Count - $ok.Count
+            Laatste    = Format-AlignmentDate $last.createdDateTime
+            LaatsteIP  = $last.ipAddress
+        }
+    } | Sort-Object @{ Expression = 'Geslaagd'; Descending = $true }, @{ Expression = 'Mislukt'; Descending = $true }, Gebruiker
+}
+
+function Get-AlignmentLegacyAuthUsage {
+    [CmdletBinding()]
+    param([int] $Days = 30)
+
+    $signIns = Get-AlignmentLegacySignIn -Days $Days
+    $rows = @(Group-AlignmentLegacySignIn -SignIn $signIns)
+    $success = @($rows | Where-Object Geslaagd -GT 0)
+
+    Write-AlignmentSection -Title "Legacy aanmeldingen, laatste $Days dagen" -Rows $rows -Empty 'Geen legacy aanmeldingen gevonden.'
+    if ($success.Count -gt 0) {
+        $users = @($success.Gebruiker | Select-Object -Unique).Count
+        Write-Host "  $users gebruiker(s) met GESLAAGDE legacy aanmeldingen: blokkeren van legacy authenticatie breekt deze." -ForegroundColor Yellow
+    }
+    elseif ($rows.Count -gt 0) {
+        Write-Host '  Alleen mislukte pogingen (vaak aanvallen): blokkeren raakt geen werkende toepassingen.' -ForegroundColor Green
+    }
+    else {
+        Write-Host '  Legacy authenticatie blokkeren raakt op basis van de logs niemand.' -ForegroundColor Green
+    }
+
+    if (-not $script:Session.Config.ExchangeEnabled) { return }
+    Connect-AlignmentExchange
+
+    $org = Get-TransportConfig -ErrorAction Stop
+    Write-Host ''
+    Write-Host 'SMTP AUTH (Exchange)' -ForegroundColor Cyan
+    $orgState = if ($org.SmtpClientAuthenticationDisabled) { 'uit' } else { 'AAN' }
+    Write-Host "  Organisatie: $orgState"
+
+    $enabled = @(Get-EXOCASMailbox -ResultSize Unlimited -Properties SmtpClientAuthenticationDisabled -ErrorAction Stop |
+            Where-Object { $_.SmtpClientAuthenticationDisabled -eq $false } |
+            ForEach-Object { [pscustomobject]@{ Mailbox = $_.PrimarySmtpAddress; SmtpAuth = 'aan (expliciet per mailbox)' } })
+    Write-AlignmentSection -Title 'Mailboxen met SMTP AUTH expliciet aan' -Rows $enabled -Empty 'Geen mailboxen met SMTP AUTH expliciet aan.'
+}
