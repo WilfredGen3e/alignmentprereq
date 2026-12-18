@@ -7,7 +7,7 @@ function Start-AlignmentMenu {
         Controleert bij het starten de vereisten en of er een nieuwere versie is,
         en toont daarna een genummerd menu. Kies een nummer; het resultaat verschijnt in de console.
     .PARAMETER TenantId
-        Optioneel: tenant (domein of ID) waarmee je wilt werken.
+        Optioneel: tenant (domein of ID) waarmee je direct wilt verbinden, als er een geldige app voor is.
     .PARAMETER SkipUpdateCheck
         Sla de controle op een nieuwere versie over.
     .EXAMPLE
@@ -21,10 +21,6 @@ function Start-AlignmentMenu {
         [string] $TenantId,
         [switch] $SkipUpdateCheck
     )
-
-    if ($TenantId) {
-        $script:Session = [pscustomobject]@{ TenantId = $null; RequestedTenantId = $TenantId }
-    }
 
     [void] (Invoke-AlignmentPrerequisiteCheck -Quiet)
 
@@ -42,11 +38,32 @@ function Start-AlignmentMenu {
         }
     }
 
+    # Direct verbinden als dat kan: opgegeven tenant, of de enige opgeslagen tenant met geldig certificaat.
+    if (-not $script:Session) {
+        try {
+            $valid = @(Get-AlignmentTenantConfig | Where-Object CertificateValid)
+            $target = if ($TenantId) {
+                $valid | Where-Object { $_.TenantId -eq $TenantId -or $_.DefaultDomain -eq $TenantId -or $_.InitialDomain -eq $TenantId } | Select-Object -First 1
+            }
+            elseif ($valid.Count -eq 1 -and (Read-AlignmentConfirmation -Prompt "Verbinden met $($valid[0].DefaultDomain)?")) {
+                $valid[0]
+            }
+            if ($target) { Connect-AlignmentTenant -TenantId $target.TenantId }
+            elseif ($TenantId) { Write-Host "Geen geldige app voor $TenantId op deze computer. Kies optie 1 of 2." -ForegroundColor Yellow }
+        }
+        catch {
+            Write-Host "Verbinden mislukt: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+
     while ($true) {
         Show-AlignmentMenu
         $choice = (Read-Host 'Keuze').Trim()
 
-        if ($choice -in @('0', 'q', 'exit')) { break }
+        if ($choice -in @('0', 'q', 'exit')) {
+            Exit-AlignmentMenu
+            break
+        }
         if ([string]::IsNullOrEmpty($choice)) { continue }
 
         $number = 0
