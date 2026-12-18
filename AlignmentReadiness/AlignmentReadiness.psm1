@@ -1,4 +1,5 @@
-Set-StrictMode -Version Latest
+# StrictMode 1: niet-gedeclareerde variabelen zijn een fout; ontbrekende velden in API-objecten (Graph, Exchange) geven $null.
+Set-StrictMode -Version 1
 
 $script:ModuleRoot  = $PSScriptRoot
 $script:Manifest    = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'AlignmentReadiness.psd1')

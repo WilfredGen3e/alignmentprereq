@@ -1,0 +1,305 @@
+# Uitleesfuncties achter de menuopties 10-19. Alles read-only.
+
+function Write-AlignmentSection {
+    # Kopje + tabel + telling, of een melding als er niets is.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $Title,
+        [object[]] $Rows,
+        [string] $Empty = 'Niets gevonden.'
+    )
+
+    Write-Host ''
+    Write-Host $Title -ForegroundColor Cyan
+    $list = @($Rows | Where-Object { $null -ne $_ })
+    if ($list.Count -eq 0) {
+        Write-Host "  $Empty" -ForegroundColor DarkGray
+        return
+    }
+    $list | Format-Table -AutoSize -Wrap | Out-Host
+    Write-Host "  Totaal: $($list.Count)" -ForegroundColor DarkGray
+}
+
+function Read-AlignmentNumber {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)] [string] $Prompt,
+        [Parameter(Mandatory)] [int] $Default
+    )
+
+    while ($true) {
+        $answer = Read-Host "$Prompt [$Default]"
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $Default }
+        $n = 0
+        if ([int]::TryParse($answer.Trim(), [ref] $n) -and $n -gt 0) { return $n }
+        Write-Host 'Vul een positief getal in.' -ForegroundColor Yellow
+    }
+}
+
+function Format-AlignmentDate {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([object] $Value)
+
+    if (-not $Value) { return '' }
+    ([datetime] $Value).ToLocalTime().ToString('dd-MM-yyyy HH:mm')
+}
+
+function Assert-AlignmentExchange {
+    if (-not $script:Session.Config.ExchangeEnabled) {
+        throw 'Exchange Online is niet actief in deze tenant (of de app heeft er geen rechten op).'
+    }
+    Connect-AlignmentExchange
+}
+
+# ---- 12. Conditional Access -------------------------------------------------
+
+function ConvertTo-AlignmentCAState {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string] $State)
+
+    switch ($State) {
+        'enabled' { 'aan' }
+        'disabled' { 'uit' }
+        'enabledForReportingButNotEnforced' { 'report-only' }
+        default { $State }
+    }
+}
+
+function Get-AlignmentCAPolicyOverview {
+    [CmdletBinding()]
+    param()
+
+    $defaults = Invoke-AlignmentGraph -Uri '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy'
+    $sd = if ($defaults.isEnabled) { 'AAN (conflicteert met Conditional Access)' } else { 'uit' }
+    Write-Host ''
+    Write-Host "Security defaults: $sd" -ForegroundColor $(if ($defaults.isEnabled) { 'Yellow' } else { 'Gray' })
+
+    $policies = @(Invoke-AlignmentGraph -Uri '/v1.0/identity/conditionalAccess/policies' -All)
+    $rows = $policies | ForEach-Object {
+        $users = $_.conditions.users
+        $grant = $_.grantControls
+        $sessionControls = $_.sessionControls
+        $controls = @()
+        if ($grant) {
+            $controls += @($grant.builtInControls)
+            if ($grant.authenticationStrength) { $controls += "strength: $($grant.authenticationStrength.displayName)" }
+        }
+        if ($sessionControls) {
+            if ($sessionControls.signInFrequency -and $sessionControls.signInFrequency.isEnabled) { $controls += 'sign-in frequency' }
+            if ($sessionControls.persistentBrowser -and $sessionControls.persistentBrowser.isEnabled) { $controls += 'persistent browser' }
+        }
+        [pscustomobject]@{
+            Status     = ConvertTo-AlignmentCAState $_.state
+            Naam       = $_.displayName
+            Gebruikers = (@($users.includeUsers) + @($users.includeGroups) + @($users.includeRoles) | Where-Object { $_ }) -join ', '
+            Uitgesloten = @(@($users.excludeUsers) + @($users.excludeGroups) + @($users.excludeRoles) | Where-Object { $_ }).Count
+            Controls   = ($controls | Where-Object { $_ }) -join ', '
+            Gewijzigd  = Format-AlignmentDate ($(if ($_.modifiedDateTime) { $_.modifiedDateTime } else { $_.createdDateTime }))
+        }
+    } | Sort-Object @{ Expression = { @('aan', 'report-only', 'uit').IndexOf($_.Status) } }, Naam
+
+    Write-AlignmentSection -Title 'Conditional Access-policies' -Rows $rows -Empty 'Geen CA-policies.'
+
+    $off = @($rows | Where-Object Status -EQ 'uit').Count
+    if ($off -gt 0) {
+        Write-Host "  $off policy/policies staan uit; die kun je straks opruimen met optie 20." -ForegroundColor Yellow
+    }
+}
+
+# ---- 15. Anti-spam allow lists ---------------------------------------------
+
+function Get-AlignmentAntiSpamAllowList {
+    [CmdletBinding()]
+    param()
+
+    Assert-AlignmentExchange
+
+    $rules = @(Get-HostedContentFilterRule -ErrorAction Stop)
+    $policies = @(Get-HostedContentFilterPolicy -ErrorAction Stop)
+
+    $rows = foreach ($p in $policies) {
+        $domains = @($p.AllowedSenderDomains | ForEach-Object { "$_" })
+        $senders = @($p.AllowedSenders | ForEach-Object { "$_" })
+        if ($domains.Count -eq 0 -and $senders.Count -eq 0) { continue }
+
+        $rule = $rules | Where-Object { $_.HostedContentFilterPolicy -eq $p.Name } | Select-Object -First 1
+        $scope = if ($p.IsDefault) { 'iedereen (standaardpolicy)' }
+        elseif ($rule) {
+            $parts = @()
+            if ($rule.SentTo) { $parts += "aan: $($rule.SentTo -join ', ')" }
+            if ($rule.SentToMemberOf) { $parts += "groep: $($rule.SentToMemberOf -join ', ')" }
+            if ($rule.RecipientDomainIs) { $parts += "domein: $($rule.RecipientDomainIs -join ', ')" }
+            if ($rule.State -ne 'Enabled') { $parts += '(regel staat uit)' }
+            $parts -join '; '
+        }
+        else { 'geen regel (niet actief)' }
+
+        [pscustomobject]@{
+            Policy               = $p.Name
+            GeldtVoor            = $scope
+            ToegestaneDomeinen   = $domains -join ', '
+            ToegestaneAfzenders  = $senders -join ', '
+        }
+    }
+    Write-AlignmentSection -Title 'Anti-spampolicies met toegestane domeinen of afzenders' -Rows $rows -Empty 'Geen anti-spampolicy met toegestane domeinen of afzenders.'
+
+    $tabl = @()
+    try {
+        $tabl = @(Get-TenantAllowBlockListItems -ListType Sender -Allow -ErrorAction Stop | ForEach-Object {
+                [pscustomobject]@{
+                    Waarde      = $_.Value
+                    VerlooptOp  = if ($_.ExpirationDate) { Format-AlignmentDate $_.ExpirationDate } else { 'nooit' }
+                    Notitie     = $_.Notes
+                    Gewijzigd   = Format-AlignmentDate $_.LastModifiedDateTime
+                }
+            })
+    }
+    catch {
+        Write-Host "  Tenant Allow/Block List niet uit te lezen: $($_.Exception.Message)" -ForegroundColor DarkGray
+    }
+    Write-AlignmentSection -Title 'Tenant Allow/Block List: toegestane afzenders' -Rows $tabl -Empty 'Geen toegestane afzenders.'
+
+    $bypass = @(Get-TransportRule -ErrorAction Stop | Where-Object { "$($_.SetSCL)" -eq '-1' } | ForEach-Object {
+            [pscustomobject]@{
+                Regel     = $_.Name
+                Status    = $_.State
+                Prioriteit = $_.Priority
+                Voorwaarde = ($_.Description -split "`n" | Select-Object -First 3) -join ' '
+            }
+        })
+    Write-AlignmentSection -Title 'Mailflowregels die het spamfilter overslaan (SCL -1)' -Rows $bypass -Empty 'Geen mailflowregels met SCL -1.'
+}
+
+# ---- 16. Outbound forwarding -------------------------------------------------
+
+function Get-AlignmentOutboundForwarding {
+    [CmdletBinding()]
+    param()
+
+    Assert-AlignmentExchange
+
+    $rules = @(Get-HostedOutboundSpamFilterRule -ErrorAction Stop)
+    $rows = foreach ($p in @(Get-HostedOutboundSpamFilterPolicy -ErrorAction Stop)) {
+        $rule = $rules | Where-Object { $_.HostedOutboundSpamFilterPolicy -eq $p.Name } | Select-Object -First 1
+        $scope = if ($p.IsDefault) { 'iedereen (standaardpolicy)' }
+        elseif ($rule) {
+            $parts = @()
+            if ($rule.From) { $parts += "afzender: $($rule.From -join ', ')" }
+            if ($rule.FromMemberOf) { $parts += "groep: $($rule.FromMemberOf -join ', ')" }
+            if ($rule.SenderDomainIs) { $parts += "domein: $($rule.SenderDomainIs -join ', ')" }
+            if ($rule.State -ne 'Enabled') { $parts += '(regel staat uit)' }
+            $parts -join '; '
+        }
+        else { 'geen regel (niet actief)' }
+
+        $mode = switch ("$($p.AutoForwardingMode)") {
+            'On' { 'AAN' }
+            'Off' { 'uit' }
+            'Automatic' { 'automatisch (= uit)' }
+            default { "$($p.AutoForwardingMode)" }
+        }
+        [pscustomobject]@{
+            Policy        = $p.Name
+            Forwarding    = $mode
+            GeldtVoor     = $scope
+        }
+    }
+    $rows = $rows | Sort-Object @{ Expression = { $_.Forwarding -ne 'AAN' } }, Policy
+    Write-AlignmentSection -Title 'Outbound spampolicies: automatisch doorsturen' -Rows $rows
+
+    $props = 'DisplayName', 'PrimarySmtpAddress', 'RecipientTypeDetails', 'ForwardingSmtpAddress', 'ForwardingAddress', 'DeliverToMailboxAndForward'
+    try {
+        $mailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties $props -Filter 'ForwardingSmtpAddress -ne $null -or ForwardingAddress -ne $null' -ErrorAction Stop)
+    }
+    catch {
+        $mailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties $props -ErrorAction Stop |
+                Where-Object { $_.ForwardingSmtpAddress -or $_.ForwardingAddress })
+    }
+    $fw = $mailboxes | ForEach-Object {
+        [pscustomobject]@{
+            Mailbox       = $_.PrimarySmtpAddress
+            Type          = $_.RecipientTypeDetails
+            NaarExtern    = "$($_.ForwardingSmtpAddress)" -replace '^smtp:', ''
+            NaarIntern    = "$($_.ForwardingAddress)"
+            KopieBewaren  = if ($_.DeliverToMailboxAndForward) { 'ja' } else { 'nee' }
+        }
+    }
+    Write-AlignmentSection -Title 'Mailboxen die doorsturen' -Rows $fw -Empty 'Geen mailboxen met doorsturen ingesteld.'
+}
+
+# ---- 17. Shared mailboxen ----------------------------------------------------
+
+function Get-AlignmentSharedMailboxSignIn {
+    <#
+    .SYNOPSIS
+        Shared mailboxen waarvan het account aan staat en die de laatste N dagen niet (of nooit) zijn aangemeld.
+    #>
+    [CmdletBinding()]
+    param([int] $Days = 30)
+
+    Assert-AlignmentExchange
+
+    $shared = @(Get-EXOMailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited -Properties ExternalDirectoryObjectId -ErrorAction Stop)
+    if ($shared.Count -eq 0) {
+        Write-Host 'Geen shared mailboxen in deze tenant.'
+        return
+    }
+
+    $select = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses'
+    $signInKnown = $true
+    try {
+        $users = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$select=$select,signInActivity&`$top=999" -All)
+    }
+    catch {
+        Write-Host 'Aanmeldgegevens niet beschikbaar (vereist Entra ID P1); alleen accountstatus wordt getoond.' -ForegroundColor Yellow
+        $signInKnown = $false
+        $users = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$select=$select&`$top=999" -All)
+    }
+
+    $byId = @{}
+    foreach ($u in $users) { $byId[$u.id] = $u }
+
+    $rows = Select-AlignmentSharedMailboxFinding -Mailbox $shared -UserById $byId -Days $Days -SignInKnown:$signInKnown
+    $title = if ($signInKnown) { "Shared mailboxen met account aan, laatste $Days dagen niet of nooit aangemeld" } else { 'Shared mailboxen met account aan' }
+    Write-AlignmentSection -Title $title -Rows $rows -Empty 'Geen shared mailboxen die hieraan voldoen.'
+    Write-Host "  Gecontroleerd: $($shared.Count) shared mailbox(en)." -ForegroundColor DarkGray
+}
+
+function Select-AlignmentSharedMailboxFinding {
+    # Losse functie zodat de selectie zonder tenant te testen is.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [object[]] $Mailbox,
+        [Parameter(Mandatory)] [hashtable] $UserById,
+        [int] $Days = 30,
+        [switch] $SignInKnown,
+        [datetime] $Now = (Get-Date)
+    )
+
+    $cutoff = $Now.AddDays(-$Days)
+    foreach ($mb in $Mailbox) {
+        $user = $UserById[[string] $mb.ExternalDirectoryObjectId]
+        if (-not $user -or -not $user.accountEnabled) { continue }
+
+        $interactive = $null; $nonInteractive = $null
+        if ($SignInKnown -and $user.signInActivity) {
+            $interactive = $user.signInActivity.lastSignInDateTime
+            $nonInteractive = $user.signInActivity.lastNonInteractiveSignInDateTime
+        }
+        $last = @($interactive, $nonInteractive | Where-Object { $_ } | ForEach-Object { [datetime] $_ }) |
+            Sort-Object -Descending | Select-Object -First 1
+
+        if ($SignInKnown -and $last -and $last -ge $cutoff) { continue }
+
+        [pscustomobject]@{
+            Naam                   = $mb.DisplayName
+            UPN                    = $user.userPrincipalName
+            LaatsteInteractief     = if ($interactive) { Format-AlignmentDate $interactive } elseif ($SignInKnown) { 'nooit' } else { 'onbekend' }
+            LaatsteNietInteractief = if ($nonInteractive) { Format-AlignmentDate $nonInteractive } elseif ($SignInKnown) { 'nooit' } else { 'onbekend' }
+            Licentie               = if (@($user.assignedLicenses).Count -gt 0) { 'ja' } else { 'nee' }
+        }
+    }
+}
