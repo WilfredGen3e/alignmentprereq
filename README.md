@@ -65,6 +65,6 @@ Update-AlignmentReadiness
 
 - Nieuwe menuoptie: een bestand in `AlignmentReadiness/Options/` dat `Register-AlignmentMenuOption` aanroept.
 - Tests: `Invoke-Pester ./Tests`
-- Release: verhoog `ModuleVersion` in het manifest, tag `vX.Y.Z` en push de tag. GitHub Actions bouwt de pakketten.
+- Release: verhoog `ModuleVersion` in het manifest en merge naar `main`. GitHub Actions maakt dan zelf tag `vX.Y.Z` en de release met pakketten.
 
 Zie [docs/PRD.md](docs/PRD.md) voor de volledige productbeschrijving.

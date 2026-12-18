@@ -1,11 +1,22 @@
 name: Release
 
+# Een release ontstaat vanzelf: staat er in main een ModuleVersion waarvoor nog
+# geen release bestaat, dan maakt deze workflow tag + release met de pakketten.
+# Handmatig opnieuw starten kan via "Run workflow".
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths:
+      - 'AlignmentReadiness/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -13,28 +24,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Controleer tag tegen manifest
+      - name: Versie uit manifest
         shell: pwsh
         run: |
-          $tag = '${{ github.ref_name }}'.TrimStart('v')
           $m = Import-PowerShellDataFile ./AlignmentReadiness/AlignmentReadiness.psd1
           $pre = $m.PrivateData.PSData['Prerelease']
           $version = if ($pre) { "$($m.ModuleVersion)-$pre" } else { $m.ModuleVersion }
-          if ($version -ne $tag) { throw "Tag v$tag komt niet overeen met manifestversie $version" }
           "VERSION=$version" | Out-File $env:GITHUB_ENV -Append
           "PRERELEASE=$(if ($pre) { 'true' } else { 'false' })" | Out-File $env:GITHUB_ENV -Append
 
+      - name: Bestaat release al?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "Release v${VERSION} bestaat al; niets te doen."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Bouw pakketten
+        if: steps.check.outputs.exists == 'false'
         run: |
           mkdir -p dist
           zip -rq "dist/AlignmentReadiness-${VERSION}.zip" AlignmentReadiness
           tar -czf "dist/AlignmentReadiness-${VERSION}.tar.gz" AlignmentReadiness
 
       - name: Publiceer release
+        if: steps.check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags="--generate-notes --title v${VERSION}"
+          flags="--generate-notes --title v${VERSION} --target ${GITHUB_SHA}"
           [ "$PRERELEASE" = "true" ] && flags="$flags --prerelease"
           # shellcheck disable=SC2086
-          gh release create "${{ github.ref_name }}" dist/* $flags
+          gh release create "v${VERSION}" dist/* $flags
