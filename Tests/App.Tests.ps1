@@ -1,5 +1,9 @@
 BeforeAll {
     $env:ALIGNMENTREADINESS_NOUPDATECHECK = '1'
+    # Niet elke runner heeft de Graph-module; Mock heeft een bestaand commando nodig.
+    if (-not (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue)) {
+        function global:Disconnect-MgGraph { }
+    }
     Import-Module (Join-Path $PSScriptRoot '../AlignmentReadiness/AlignmentReadiness.psd1') -Force
 }
 
