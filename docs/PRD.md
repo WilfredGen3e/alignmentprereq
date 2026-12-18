@@ -25,7 +25,7 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 3. Gerichte opschoonacties (eerst: uitgeschakelde CA-policies verwijderen) waarbij je zelf selecteert wat weg mag, nooit alles tegelijk.
 4. Toegang via een app-registratie die de module na één keer aanmelden als klantadmin zelf aanmaakt, beveiligt met een certificaat dat 24 uur geldig is (te verlengen) en weer verwijdert.
 5. Nieuwe checks en acties toevoegen is één bestand plus metadata; ze verschijnen automatisch in het menu.
-6. Installeren met één sh-script en updaten vanuit de GitHub-repository met één commando.
+6. Installeren met één script (install.ps1 voor Windows, install.sh voor macOS/Linux) en updaten vanuit de GitHub-repository met één commando of menuoptie 90.
 
 **Non-goals**
 
@@ -112,6 +112,12 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 - Sluit af met een test-`Import-Module` en toont de geïnstalleerde versie.
 - Aanroep: `curl -fsSL https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.sh | sh`.
 
+**install.ps1 (Windows)**
+
+- Draait in PowerShell 7.4+; in Windows PowerShell 5.1 meldt het script hoe je PowerShell 7 installeert (`winget install --id Microsoft.PowerShell`).
+- Installeert in de module-map van de gebruiker, deblokkeert de bestanden en installeert de afhankelijke modules.
+- Aanroep: `irm https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.ps1 | iex`; met `-Branch` of `-Version` via `& ([scriptblock]::Create((irm ...))) -Branch main`.
+
 **Update-AlignmentReadiness**
 
 - Vergelijkt de lokale `ModuleVersion` met de laatste GitHub-release (tags `vX.Y.Z`).
@@ -143,7 +149,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 **Repository**
 
 - Publieke repository [WilfredGen3e/alignmentprereq](https://github.com/WilfredGen3e/alignmentprereq) met branch `main` en releases per tag; code, docs en deze PRD staan daar.
-- GitHub Actions: PSScriptAnalyzer, Pester, controle dat manifestversie en tag gelijk zijn, release-zip bouwen.
+- GitHub Actions: PSScriptAnalyzer, Pester, installatietest op Windows en Linux. Een nieuwe ModuleVersion in main levert automatisch tag en release (zip en tar.gz) op.
 - Geen tenant-ID’s, certificaten of rapporten in de repo (`.gitignore`).
 
 ## Interactief menu
@@ -151,33 +157,39 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 `Start-AlignmentMenu` toont een genummerd menu; je kiest met een cijfer en krijgt het resultaat direct als tabel in de console.
 
 ```text
-AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, certificaat geldig tot 19-12 05:00)
+AlignmentReadiness 0.3.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
 
  Toegang
-   1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
-   2. Certificaat verlengen (nog 24 uur)
-   3. Status app en verbinding
-   4. App-registratie verwijderen
+    1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
+    2. Certificaat verlengen (nog 24 uur)
+    3. Status app en verbinding
+    4. App-registratie verwijderen (aanmelden als klantadmin)
+    5. Verbinden met een opgeslagen tenant
 
  Uitlezen
-  10. Sign-in logs (filter op user, app, periode, legacy auth)
-  11. Audit logs (filter op activiteit en periode)
-  12. Conditional Access-policies (aan / uit / report-only)
-  13. MFA-registratie (alleen voice/SMS, geen methode)
-  14. Admins met licenties
-  15. Anti-spam: toegestane domeinen en adressen
-  16. Outbound spam: automatische forwarding
-  17. Shared mailboxen: account aan en niet/lang niet ingelogd
+   10. MFA: registratiecampagne (status en wie is uitgesloten)
+   11. Anti-phishing: uitgesloten domeinen/afzenders en afwijkende policies
+   12. Conditional Access-policies (aan / uit / report-only)
+   13. MFA: wie gebruikt voice call/SMS, kan het veilig uit?
+   14. Admins met een licentie
+   15. Anti-spam: toegestane domeinen en adressen
+   16. Outbound spam: automatisch doorsturen
+   17. Shared mailboxen: account aan en niet/lang niet aangemeld
+   18. Legacy authenticatie: gebruik (sign-in logs) en SMTP AUTH
+   19. Gastaccounts: lang niet of nooit aangemeld
+   30. Licenties: Entra ID P1/P2, Defender, Intune, Exchange
+   31. Break-glass accounts: aanwezig en overal uitgesloten?
+   32. Gebruikers zonder MFA-registratie
 
  Acties
-  20. Uitgeschakelde CA-policies verwijderen (selectie)
+   20. Uitgeschakelde CA-policies verwijderen (zelf kiezen, met back-up)
 
  Module
-  90. Module bijwerken
-  91. Vereisten controleren (PowerShell-modules)
-  92. Versie-informatie
+   90. Module bijwerken
+   91. Vereisten controleren (PowerShell-modules)
+   92. Versie-informatie
 
-   0. Afsluiten (vraagt of de app weg moet)
+    0. Afsluiten
 
 Keuze:
 ```
@@ -204,10 +216,10 @@ Elke check is een los bestand met metadata; de kern verbindt, laadt de checks vo
 ```mermaid
 flowchart LR
   A[Start-AlignmentMenu<br/>keuze met cijfers] --> B[Connect + preflight<br/>app-only met certificaat]
-  B --> C[Optie-loader<br/>Checks/ en Actions/]
+  B --> C[Optie-loader<br/>Options/]
   C --> D[Checks en acties<br/>Graph + Exchange Online]
-  D --> E[Resultaatmodel<br/>status, objecten, remediatie]
-  E --> F[Output<br/>PowerShell-console]
+  D --> E[Resultaat<br/>tabellen in de console]
+  E --> F[Output<br/>PowerShell-console, klembord]
 ```
 
 Het verdict per baseline-onderdeel is de zwaarste status van de checks die eraan gekoppeld zijn.
@@ -216,19 +228,16 @@ Het verdict per baseline-onderdeel is de zwaarste status van de checks die eraan
 
 ```text
 alignmentprereq/
-  install.sh
+  install.ps1                 Windows-installer
+  install.sh                  macOS/Linux-installer
   AlignmentReadiness/
     AlignmentReadiness.psd1 / .psm1
-    Public/     Start-AlignmentMenu, Invoke-AlignmentReadiness, Connect-AlignmentTenant, Update-AlignmentReadiness,
-                New-AlignmentApp, Update-AlignmentAppCertificate, Get-AlignmentApp, Remove-AlignmentApp
-    Private/    Invoke-GraphPaged, Test-Prerequisites, New-CheckResult, Get-LocalConfig
-    Checks/     CA-001.AdminsWithLicenses.ps1, EXO-001.AntiSpamAllowLists.ps1, ...
-    Actions/    CA-ACT-01.RemoveDisabledCAPolicies.ps1
-    Reporters/  Html.ps1, Json.ps1
-    Mappings/   InforcerBaseline.json
-  Tests/
-  docs/       PRD.md
-  .github/workflows/
+    Public/     Start-AlignmentMenu (alias alignment), Update-AlignmentReadiness
+    Private/    Graph, Certificate, AppRegistration, Connection, Menu, Readers, Actions, ...
+    Options/    01-Toegang, 10-Uitlezen, 20-Acties, 90-Module (registreren de menuopties)
+  Tests/                      Pester-tests met gemockte API-responses
+  docs/PRD.md
+  .github/workflows/          CI (lint, tests, installatie) en automatische release
 ```
 
 **Checkdefinitie**
@@ -262,26 +271,26 @@ alignmentprereq/
 
 ## Initiële check-catalogus
 
-De eerste set dekt Conditional Access, MFA, Entra-logs en Exchange anti-spam; elke regel is een menuoptie of onderdeel daarvan.
+Stand bij v0.3.0: 14 van 16 checks en acties zijn gebouwd en 11 daarvan zijn bij een klanttenant getest.
 
-| ID | Check of actie | Waarom | Bron | Signaal |
-| --- | --- | --- | --- | --- |
-| CA-001 | Admins met licenties | Sign-in frequency voor admins | Graph: roleAssignments + assignedLicenses | Lid van een privileged rol met licentie voor mailbox/Teams |
-| CA-002 | Legacy authenticatie in gebruik | Block legacy authentication | Graph: signIns (clientAppUsed) | Succesvolle legacy sign-ins in de periode |
-| CA-003 | SMTP AUTH ingeschakeld | Block legacy authentication | EXO: Get-TransportConfig, Get-CASMailbox | SMTP AUTH aan op org- of mailboxniveau |
-| CA-004 | Break-glass accounts | Exclusions in alle CA-policies | Graph: users + CA-policies | Geen break-glass of niet uitgesloten |
-| CA-005 | Overzicht CA-policies en security defaults | Startpunt alignment | Graph: conditionalAccessPolicies, security defaults | Security defaults aan; per policy state aan / uit / report-only |
-| CA-ACT-01 | Uitgeschakelde CA-policies verwijderen | Opschonen vóór alignment | Graph: conditionalAccessPolicies (DELETE) | Alleen geselecteerde policies met state disabled |
-| MFA-001 | Alleen voice/SMS als MFA | Authentication strength | Graph: userRegistrationDetails | Geen sterkere methode geregistreerd |
-| MFA-002 | Users zonder MFA-registratie | Require MFA for all users | Graph: userRegistrationDetails | Actieve, gelicentieerde users zonder methode |
-| LOG-001 | Sign-in logs | Analyse vóór CA-wijziging | Graph: auditLogs/signIns | Filter op user, app, periode, client app |
-| LOG-002 | Audit logs | Wie wijzigde wat | Graph: auditLogs/directoryAudits | Filter op activiteit en periode |
-| EXO-001 | Anti-spam allow lists | Gewhiteliste domeinen en adressen omzeilen filtering | EXO: Get-HostedContentFilterPolicy (AllowedSenderDomains, AllowedSenders) en bijbehorende rules | Elke policy met allowed domains of adressen, plus op wie de policy van toepassing is |
-| EXO-002 | Whitelisting buiten anti-spam | Zelfde effect via andere route | EXO: Get-TenantAllowBlockListItems, Get-TransportRule (SetSCL -1) | Allow-entries en mailflowregels die spamfilter overslaan |
-| EXO-003 | Automatische forwarding via outbound policy | Datalekrisico | EXO: Get-HostedOutboundSpamFilterPolicy (AutoForwardingMode), Get-HostedOutboundSpamFilterRule | Policies met forwarding `On` en de afzenders/domeinen waarvoor ze gelden |
-| EXO-004 | Mailboxen die daadwerkelijk forwarden | Koppelt policy aan praktijk | EXO: Get-Mailbox (ForwardingSmtpAddress, ForwardingAddress) | Mailboxen met forwarding, intern of extern |
-| LIC-001 | Entra ID P1/P2 aanwezig | Bepaalt wat mogelijk is | Graph: subscribedSkus | Geen P1: CA en sign-in logs via Graph niet mogelijk |
-| EXO-005 | Shared mailboxen met actief account | Een shared mailbox hoort niet zelf in te loggen; een ingeschakeld account met wachtwoord is een aanvalsingang | EXO: Get-EXOMailbox -RecipientTypeDetails SharedMailbox; Graph: users (accountEnabled, signInActivity, assignedLicenses) | Account enabled en laatste aanmelding ouder dan 30 dagen (instelbaar) of nooit; per mailbox ook laatste niet-interactieve aanmelding en licentie. signInActivity vereist Entra ID P1 |
+| ID | Check of actie | Menu | Status |
+| --- | --- | --- | --- |
+| CA-001 | Admins met licentie, bron (cloud of lokale AD), laatste aanmeldingen | 14 | Getest |
+| CA-002/003 | Legacy authenticatie: geslaagde aanmeldingen (interactief en niet-interactief) en SMTP AUTH | 18 | Getest |
+| CA-004 | Break-glass accounts aanwezig en uitgesloten in CA | 31 | Gebouwd, niet getest |
+| CA-005 | CA-policies en security defaults, zonder Microsoft-managed policies | 12 | Getest |
+| CA-ACT-01 | Uitgeschakelde CA-policies verwijderen (selectie, bevestiging, back-up) | 20 | Getest |
+| MFA-001 | Gebruikers met alleen voice/SMS (Windows Hello telt niet) en status in methodenbeleid | 13 | Getest |
+| MFA-002 | Gebruikers zonder MFA-registratie | 32 | Gebouwd, niet getest |
+| MFA-003 | Registratiecampagne: status, instellingen en uitgesloten gebruikers | 10 | Getest |
+| LOG-001 | Sign-in logs met filters | - | Nog te bouwen |
+| LOG-002 | Audit logs | - | Nog te bouwen |
+| EXO-001/002 | Anti-spam allow lists, Tenant Allow/Block List, mailflowregels met SCL -1 | 15 | Getest |
+| EXO-003/004 | Outbound forwarding en mailboxen die doorsturen (eigen domein of EXTERN) | 16 | Getest |
+| EXO-005 | Shared mailboxen met actief account, met kopie naar klembord | 17 | Getest |
+| EXO-006 | Anti-phishing: uitgesloten domeinen/afzenders, afwijkingen van standaard, toegestane spoofing | 11 | Getest |
+| GST-001 | Gastaccounts 90 dagen of nooit aangemeld, met kopie naar klembord | 19 | Gebouwd, niet getest |
+| LIC-001 | Entra ID P1/P2 aanwezig | 30 | Gebouwd, niet getest |
 
 Statussen per check: **Klaar**, **Actie nodig** (kan aan na kleine fix), **Blokkerend** (niet aanzetten), **Niet van toepassing**, **Niet uitgevoerd** (rechten of licentie ontbreken).
 
@@ -302,25 +311,26 @@ Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg be
 | Uitlezen read-only | Opties 10–19 gebruiken alleen Get-/List-calls; een Pester-test faalt als zo’n functie een Set-/New-/Remove-cmdlet of POST/PATCH/DELETE bevat |
 | Schrijfacties gecontroleerd | Alleen app-beheer en opties 20+ schrijven; altijd selectie, bevestiging, `-WhatIf`-ondersteuning en back-up vóór verwijderen |
 | Minimale rechten | Schrijfrecht op CA (`Policy.ReadWrite.ConditionalAccess`) alleen met `-EnableActions` |
-| Platform | PowerShell 7.4+ op macOS en Linux (install.sh); Windows werkt met handmatige installatie |
+| Platform | PowerShell 7.4+ op Windows (install.ps1), macOS en Linux (install.sh) |
 | Performance | Een menuoptie geeft binnen 30 seconden resultaat bij \~1.000 users; Graph-paging en server-side filters |
 | Throttling | Retry met backoff op 429/503 via één gedeelde helper |
 | Foutafhandeling | Een falende optie geeft een melding en keert terug naar het menu |
 | Secrets | Geen client secrets; certificaatsleutel alleen lokaal; geen tokens op schijf |
 | Logging | Transcript per sessie met tenant, app-ID en uitgevoerde opties en acties |
 | Kwaliteit | PSScriptAnalyzer schoon; Pester-tests met gemockte API-responses |
-| Versiebeheer | Semver, releases via tags in GitHub |
+| Versiebeheer | Semver; een nieuwe ModuleVersion in main levert automatisch een release op |
 
 ## Fasering en milestones
 
-Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
+Fase 1 t/m 5 zijn klaar en staan in release v0.2.0; fase 6 is de volgende.
 
-1. **Repo en installatie**: repo-structuur, manifest, `install.sh`, `Update-AlignmentReadiness`, GitHub Actions en eerste release `v0.1.0`.
-2. **App-beheer en menu**: `Start-AlignmentMenu` met opties 1–4, `New-`/`Get-`/`Remove-AlignmentApp` en `Connect-AlignmentTenant`; testen op een eigen testtenant inclusief volledig opruimen.
-3. **Certificaatbeheer**: `Update-AlignmentAppCertificate`, opruimen bij afsluiten en waarschuwing bij bijna verlopen certificaat; testen dat de app na verloop niet meer werkt.
-4. **Eerste uitleesopties**: 12 (CA-policies), 15 (anti-spam allow lists), 16 (outbound forwarding) en 17 (shared mailboxen).
-5. **Eerste actie**: 20 (uitgeschakelde CA-policies verwijderen) met selectie, bevestiging en back-up.
-6. **Uitbreiden**: logs (10, 11), MFA (13), admins met licenties (14), daarna HTML/JSON-rapportage.
+1. **Repo en installatie** (klaar): repo, manifest, `install.sh`, `install.ps1`, `Update-AlignmentReadiness`, GitHub Actions, automatische releases.
+2. **App-beheer en menu** (klaar): `Start-AlignmentMenu` met opties 1–5, app aanmaken, status, verwijderen en verbinden.
+3. **Certificaatbeheer** (klaar): verlengen, opruimen bij afsluiten en waarschuwing bij bijna verlopen certificaat. Verlengen zonder login via `addKey` werkt nog niet; de route met klantadmin-login wel.
+4. **Uitleesopties** (klaar): 10–19.
+5. **Eerste actie** (klaar): 20.
+6. **Volgende** (gebouwd in v0.3.0, nog testen): licentiecheck (30), break-glass accounts (31) en gebruikers zonder MFA (32).
+7. **Daarna**: sign-in en audit logs (nieuwe nummers, want 10–19 zijn vol), check-framework met status per check en Inforcer-mapping, PowerShell-objecten als uitvoer voor `Export-Csv`, transcript per sessie, test die afdwingt dat uitleesopties niets wijzigen, controle van rollen vóór optie 1, HTML/JSON-rapport.
 
 ## Risico’s en open vragen
 
@@ -334,10 +344,12 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 
 **Open vragen**
 
-- [ ] Welke GDAP-rollen hebben engineers standaard per klant?
+- [ ] Windows: optie 1 vroeg 2x aanmelden (aanmeldmanager WAM). In v0.2.0 gaat aanmelden via de browser; nog bevestigen dat het nu 1 keer is.
+- [ ] 403 direct na het aanmaken van de app: in v0.2.0 wacht de module tot alle rechten in het token staan en haalt bij een 403 zelf een nieuw token op; nog bevestigen.
+- [ ] Certificaat verlengen via `addKey` zonder login: uitzoeken of de app daarvoor eigenaar van zichzelf moet zijn (`Application.ReadWrite.OwnedBy`).
+- [ ] Nummering: 10–19 (uitlezen) zijn vol. Nieuwe uitleesopties krijgen 30–49, acties blijven 20–29?
 - [ ] Kan Inforcer de baseline-policynamen/ID’s via API leveren voor de mapping?
-- [ ] Welke drempels gelden, bijv. 0 legacy sign-ins of uitzonderingen voor bekende devices?
-- [ ] Is naast `install.sh` ook een installatiescript voor Windows nodig?
+- [ ] Welke drempels gelden, bijv. 0 legacy aanmeldingen of uitzonderingen voor bekende devices?
 
 ## Backlog en toekomstige ideeën
 

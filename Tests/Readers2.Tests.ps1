@@ -1,0 +1,86 @@
+BeforeAll {
+    $env:ALIGNMENTREADINESS_NOUPDATECHECK = '1'
+    Import-Module (Join-Path $PSScriptRoot '../AlignmentReadiness/AlignmentReadiness.psd1') -Force
+}
+
+Describe 'Select-AlignmentLicenseFeature' {
+    It 'herkent P1 via een bundel en meldt ontbrekende functies' {
+        InModuleScope AlignmentReadiness {
+            $skus = @(
+                @{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; prepaidUnits = @{ enabled = 25 }; servicePlans = @(
+                        @{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }
+                        @{ servicePlanName = 'ATP_ENTERPRISE'; provisioningStatus = 'Success' }
+                        @{ servicePlanName = 'INTUNE_A'; provisioningStatus = 'Success' }
+                        @{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) }
+                @{ skuPartNumber = 'OUD'; capabilityStatus = 'Suspended'; prepaidUnits = @{ enabled = 5 }; servicePlans = @(
+                        @{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }
+            )
+            $rows = @(Select-AlignmentLicenseFeature -Sku $skus)
+            ($rows | Where-Object Functie -EQ 'Entra ID P1').Aanwezig | Should -Be 'ja'
+            ($rows | Where-Object Functie -EQ 'Entra ID P1').Via | Should -Be 'SPB'
+            ($rows | Where-Object Functie -EQ 'Entra ID P1').Licenties | Should -Be 25
+            ($rows | Where-Object Functie -EQ 'Entra ID P2').Aanwezig | Should -Be 'NEE'
+            ($rows | Where-Object Functie -EQ 'Exchange Online').Aanwezig | Should -Be 'ja'
+        }
+    }
+}
+
+Describe 'Get-AlignmentCAExclusionMap en Select-AlignmentBreakGlassCandidate' {
+    It 'vindt break-glass via naam en via brede uitsluiting, en meldt waar hij ontbreekt' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph { @(@{ id = 'bg2' }) } -ParameterFilter { $Uri -match 'transitiveMembers' }
+            $policies = @(
+                @{ displayName = 'MFA alle gebruikers'; conditions = @{ users = @{ excludeUsers = @('bg1'); excludeGroups = @('grp') } } }
+                @{ displayName = 'Block legacy'; conditions = @{ users = @{ excludeUsers = @('bg1'); excludeGroups = @() } } }
+                @{ displayName = 'Admins MFA'; conditions = @{ users = @{ excludeUsers = @('x1'); excludeGroups = @() } } }
+            )
+            $map = Get-AlignmentCAExclusionMap -Policy $policies
+            @($map['bg1']).Count | Should -Be 2
+            @($map['bg2']) | Should -Be @('MFA alle gebruikers')
+
+            $users = @{
+                'bg1' = @{ userPrincipalName = 'bg1@x.onmicrosoft.com'; displayName = 'Admin 1'; accountEnabled = $true }
+                'bg2' = @{ userPrincipalName = 'breakglass2@x.onmicrosoft.com'; displayName = 'Break glass 2'; accountEnabled = $true; onPremisesSyncEnabled = $true }
+                'x1'  = @{ userPrincipalName = 'jan@x.nl'; displayName = 'Jan'; accountEnabled = $true }
+            }
+            $rows = @(Select-AlignmentBreakGlassCandidate -Policy $policies -ExclusionMap $map -UserById $users -GlobalAdminId @('bg1') | Sort-Object Account)
+            $rows.Account | Should -Be @('bg1@x.onmicrosoft.com', 'breakglass2@x.onmicrosoft.com')
+            ($rows | Where-Object Account -Like 'bg1*').Uitgesloten | Should -Be '2 van 3'
+            ($rows | Where-Object Account -Like 'bg1*').NietUitgeslotenIn | Should -Be 'Admins MFA'
+            ($rows | Where-Object Account -Like 'breakglass2*').GlobalAdmin | Should -Be 'NEE'
+            ($rows | Where-Object Account -Like 'breakglass2*').Bron | Should -Be 'lokale AD'
+        }
+    }
+}
+
+Describe 'Select-AlignmentUserWithoutMfa' {
+    It 'toont alleen actieve, gelicentieerde leden zonder MFA' {
+        InModuleScope AlignmentReadiness {
+            $reg = @(
+                @{ id = 'a'; userPrincipalName = 'a@x.nl'; isMfaRegistered = $false; userType = 'member'; methodsRegistered = @() }
+                @{ id = 'b'; userPrincipalName = 'b@x.nl'; isMfaRegistered = $true; userType = 'member' }
+                @{ id = 'c'; userPrincipalName = 'c@x.nl'; isMfaRegistered = $false; userType = 'member' }
+                @{ id = 'd'; userPrincipalName = 'd@x.nl'; isMfaRegistered = $false; userType = 'member' }
+                @{ id = 'e'; userPrincipalName = 'e@ext.nl'; isMfaRegistered = $false; userType = 'guest' }
+            )
+            $users = @{
+                'a' = @{ displayName = 'A'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's' }) }
+                'b' = @{ displayName = 'B'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's' }) }
+                'c' = @{ displayName = 'C'; accountEnabled = $true; assignedLicenses = @() }
+                'd' = @{ displayName = 'D'; accountEnabled = $false; assignedLicenses = @(@{ skuId = 's' }) }
+                'e' = @{ displayName = 'E'; accountEnabled = $true; assignedLicenses = @(@{ skuId = 's' }) }
+            }
+            $rows = @(Select-AlignmentUserWithoutMfa -Registration $reg -UserById $users)
+            $rows.Gebruiker | Should -Be @('a@x.nl')
+            $rows[0].Methoden | Should -Be 'geen'
+        }
+    }
+}
+
+Describe 'Opties 30-32' {
+    It 'optie <_> bestaat en vraagt een verbinding' -ForEach @(30, 31, 32) {
+        InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
+            ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
+        }
+    }
+}
