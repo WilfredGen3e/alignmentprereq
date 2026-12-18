@@ -1,6 +1,6 @@
 @{
     RootModule           = 'AlignmentReadiness.psm1'
-    ModuleVersion        = '0.3.2'
+    ModuleVersion        = '0.3.3'
     GUID                 = 'a23df200-9f38-49b9-bfb9-30394020b361'
     Author               = 'Stefan Siemerink'
     Description          = 'Pre-alignment checks en gerichte opschoonacties voor Microsoft 365-tenants, via een interactief menu in PowerShell.'

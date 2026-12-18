@@ -736,8 +736,8 @@ function Get-AlignmentLicensedAdmin {
     $rows = @($admins | Where-Object Licenties)
     $synced = @($admins | Where-Object Bron -EQ 'lokale AD')
 
-    Write-AlignmentSection -Title 'Gebruikers met een adminrol en een licentie' -Rows $rows -Empty 'Geen admins met een licentie.'
-    Write-AlignmentSection -Title 'Admins gesynchroniseerd vanuit de lokale Active Directory' -Rows ($synced | Select-Object Gebruiker, Naam, Rollen, AccountAan, LaatsteInteractief, LaatsteNietInteractief) -Empty 'Geen gesynchroniseerde admins: alle admins zijn cloud-accounts.'
+    Write-AlignmentSection -Title 'Gebruikers met een adminrol en een licentie' -Rows ($rows | Select-Object * -ExcludeProperty Rollen) -Empty 'Geen admins met een licentie.'
+    Write-AlignmentSection -Title 'Admins gesynchroniseerd vanuit de lokale Active Directory' -Rows ($synced | Select-Object Gebruiker, Naam, AccountAan, LaatsteInteractief, LaatsteNietInteractief) -Empty 'Geen gesynchroniseerde admins: alle admins zijn cloud-accounts.'
     if ($synced.Count -gt 0) {
         Write-Host '  Een gesynchroniseerd admin-account is via de lokale AD over te nemen; gebruik bij voorkeur cloud-only admins.' -ForegroundColor Yellow
     }
