@@ -528,8 +528,12 @@ function Get-AlignmentVoiceCallUsage {
     }
     Write-Host ''
     Write-Host 'Methodenbeleid' -ForegroundColor Cyan
-    Write-Host "  Voice call: $(if ($configs.Voice) { $configs.Voice.state } else { 'onbekend' })"
-    Write-Host "  SMS:        $(if ($configs.Sms) { $configs.Sms.state } else { 'onbekend' })"
+    foreach ($method in @(@{ Id = 'Voice'; Label = 'Voice call: ' }, @{ Id = 'Sms'; Label = 'SMS:        ' })) {
+        $state = if ($configs[$method.Id]) { "$($configs[$method.Id].state)" } else { 'onbekend' }
+        Write-Host "  $($method.Label)" -NoNewline
+        $color = if ($state -eq 'enabled') { 'Red' } elseif ($state -eq 'disabled') { 'Green' } else { 'Gray' }
+        Write-Host $state -ForegroundColor $color
+    }
 
     try {
         $registrations = @(Invoke-AlignmentGraph -Uri '/v1.0/reports/authenticationMethods/userRegistrationDetails?$top=999' -All)
