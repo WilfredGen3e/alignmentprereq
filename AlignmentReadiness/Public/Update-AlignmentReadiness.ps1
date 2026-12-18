@@ -61,6 +61,9 @@ function Update-AlignmentReadiness {
         }
         New-Item -ItemType Directory -Path $target -Force | Out-Null
         Copy-Item -Path (Join-Path $source '*') -Destination $target -Recurse -Force
+        if ($IsWindows) {
+            Get-ChildItem -Path $target -Recurse -File | Unblock-File
+        }
 
         Install-AlignmentDependency -Dependency $newManifest.PrivateData.AlignmentReadiness.DependentModules
     }

@@ -17,7 +17,10 @@ jobs:
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-          $results = Invoke-ScriptAnalyzer -Path ./AlignmentReadiness -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+          $results = @(
+            Invoke-ScriptAnalyzer -Path ./AlignmentReadiness -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+            Invoke-ScriptAnalyzer -Path ./install.ps1 -Settings ./PSScriptAnalyzerSettings.psd1
+          )
           $results | Format-Table -AutoSize | Out-String | Write-Host
           if ($results) { exit 1 }
 
@@ -39,3 +42,27 @@ jobs:
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $config
+
+  install:
+    # Installeert vanaf de branch van deze run, precies zoals een gebruiker dat doet.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.ps1
+        shell: pwsh
+        run: |
+          ./install.ps1 -Branch '${{ github.head_ref }}' -NoDeps
+          $env:ALIGNMENTREADINESS_NOUPDATECHECK = '1'
+          Import-Module AlignmentReadiness -ErrorAction Stop
+          Get-Command alignment -ErrorAction Stop | Out-Null
+          (Get-Module AlignmentReadiness).ModuleBase
+      - name: install.sh
+        if: runner.os != 'Windows'
+        run: |
+          sh ./install.sh --branch '${{ github.head_ref }}' --no-deps
+          ALIGNMENTREADINESS_NOUPDATECHECK=1 pwsh -NoProfile -Command 'Import-Module AlignmentReadiness -ErrorAction Stop; Get-Command alignment -ErrorAction Stop | Out-Null'

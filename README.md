@@ -2,9 +2,28 @@
 
 PowerShell-module **AlignmentReadiness**: laat per Microsoft 365-tenant zien wat je veilig kunt inschakelen vóór alignment met de baseline, en ruimt gericht op. Alles loopt via één interactief menu.
 
-## Installeren (macOS / Linux)
+## Installeren
 
-Vereist: [PowerShell 7.4+](https://aka.ms/powershell) en `curl`.
+Vereist: [PowerShell 7.4+](https://aka.ms/powershell) (`pwsh`, niet Windows PowerShell 5.1).
+
+### Windows
+
+Open **PowerShell 7** en voer uit:
+
+```powershell
+irm https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.ps1 | iex
+```
+
+Nog geen PowerShell 7? `winget install --id Microsoft.PowerShell --source winget`
+
+Specifieke versie of branch:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.ps1))) -Version 0.1.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.ps1))) -Branch main
+```
+
+### macOS / Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.sh | sh
@@ -17,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/i
 curl -fsSL https://raw.githubusercontent.com/WilfredGen3e/alignmentprereq/main/install.sh | sh -s -- --branch main
 ```
 
-Het script installeert ook de benodigde modules (`Microsoft.Graph.Authentication`, `ExchangeOnlineManagement`).
+Beide scripts installeren ook de benodigde modules (`Microsoft.Graph.Authentication`, `ExchangeOnlineManagement`).
 
 ## Gebruik
 
