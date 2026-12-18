@@ -76,19 +76,20 @@ Describe 'Select-AlignmentSharedMailboxFinding' {
 }
 
 Describe 'Group-AlignmentLegacySignIn' {
-    It 'groepeert per gebruiker en protocol, geslaagd eerst' {
+    It 'groepeert per account, protocol en type' {
         InModuleScope AlignmentReadiness {
             $s = @(
-                @{ userPrincipalName = 'a@x.nl'; clientAppUsed = 'IMAP4'; createdDateTime = '2026-12-01T10:00:00Z'; ipAddress = '1.1.1.1'; status = @{ errorCode = 50126 } }
-                @{ userPrincipalName = 'a@x.nl'; clientAppUsed = 'IMAP4'; createdDateTime = '2026-12-02T10:00:00Z'; ipAddress = '1.1.1.2'; status = @{ errorCode = 50126 } }
-                @{ userPrincipalName = 'scan@x.nl'; clientAppUsed = 'Authenticated SMTP'; createdDateTime = '2026-12-03T10:00:00Z'; ipAddress = '2.2.2.2'; status = @{ errorCode = 0 } }
+                @{ userPrincipalName = 'scan@x.nl'; clientAppUsed = 'Authenticated SMTP'; eventType = 'niet-interactief'; createdDateTime = '2026-12-01T10:00:00Z'; ipAddress = '1.1.1.1'; appDisplayName = 'x' }
+                @{ userPrincipalName = 'scan@x.nl'; clientAppUsed = 'Authenticated SMTP'; eventType = 'niet-interactief'; createdDateTime = '2026-12-02T10:00:00Z'; ipAddress = '1.1.1.2'; appDisplayName = 'x' }
+                @{ userPrincipalName = 'scan@x.nl'; clientAppUsed = 'Authenticated SMTP'; eventType = 'interactief'; createdDateTime = '2026-12-03T10:00:00Z'; ipAddress = '1.1.1.3'; appDisplayName = 'x' }
+                @{ userPrincipalName = 'a@x.nl'; clientAppUsed = 'IMAP4'; eventType = 'interactief'; createdDateTime = '2026-12-04T10:00:00Z'; ipAddress = '2.2.2.2'; appDisplayName = 'y' }
             )
             $rows = @(Group-AlignmentLegacySignIn -SignIn $s)
-            $rows.Count | Should -Be 2
-            $rows[0].Gebruiker | Should -Be 'scan@x.nl'
-            $rows[0].Geslaagd | Should -Be 1
-            $rows[1].Mislukt | Should -Be 2
-            $rows[1].LaatsteIP | Should -Be '1.1.1.2'
+            $rows.Count | Should -Be 3
+            $ni = $rows | Where-Object { $_.Account -eq 'scan@x.nl' -and $_.Type -eq 'niet-interactief' }
+            $ni.Aantal | Should -Be 2
+            $ni.LaatsteIP | Should -Be '1.1.1.2'
+            $rows[0].Account | Should -Be 'a@x.nl'
         }
     }
 

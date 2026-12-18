@@ -381,65 +381,75 @@ $script:LegacyClientApps = @(
 )
 
 function Get-AlignmentLegacySignIn {
-    # Haalt legacy sign-ins op; eerst met serverfilter, anders alles in de periode en lokaal filteren.
+    <#
+    .SYNOPSIS
+        Geslaagde legacy aanmeldingen, interactief en niet-interactief.
+        Niet-interactieve aanmeldingen staan alleen in de beta-API van Graph.
+    #>
     [CmdletBinding()]
     param([Parameter(Mandatory)] [int] $Days)
 
     $since = [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $select = 'createdDateTime,userPrincipalName,userDisplayName,clientAppUsed,ipAddress,status,appDisplayName'
+    $select = 'createdDateTime,userPrincipalName,clientAppUsed,ipAddress,status,appDisplayName'
     $apps = ($script:LegacyClientApps | ForEach-Object { "clientAppUsed eq '$_'" }) -join ' or '
 
-    try {
-        $uri = "/v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since and ($apps)&`$select=$select&`$top=999"
-        return @(Invoke-AlignmentGraph -Uri $uri -All)
-    }
-    catch {
-        $status = Get-AlignmentHttpStatus $_
-        if ($status -eq 403) { throw 'Geen toegang tot de sign-in logs. Dit vereist Entra ID P1 in de tenant.' }
-        if ($status -ne 400) { throw }
-        Write-Verbose 'Serverfilter op clientAppUsed niet geaccepteerd; lokaal filteren.'
-    }
+    foreach ($type in @(
+            @{ Event = 'interactiveUser'; Label = 'interactief'; Phrase = 'interactieve aanmeldingen' }
+            @{ Event = 'nonInteractiveUser'; Label = 'niet-interactief'; Phrase = 'niet-interactieve aanmeldingen' })) {
 
-    Write-Host 'Alle aanmeldingen in de periode ophalen en lokaal filteren (kan even duren)...' -ForegroundColor DarkGray
-    $uri = "/v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since&`$select=$select&`$top=999"
-    @(Invoke-AlignmentGraph -Uri $uri -All | Where-Object { $script:LegacyClientApps -contains $_.clientAppUsed })
+        Write-Host "Ophalen: $($type.Phrase)..." -ForegroundColor DarkGray
+        $base = "/beta/auditLogs/signIns?`$filter=createdDateTime ge $since and status/errorCode eq 0 and signInEventTypes/any(t: t eq '$($type.Event)')"
+        try {
+            $items = @(Invoke-AlignmentGraph -Uri "$base and ($apps)&`$select=$select&`$top=999" -All)
+        }
+        catch {
+            $status = Get-AlignmentHttpStatus $_
+            if ($status -eq 403) { throw 'Geen toegang tot de sign-in logs. Dit vereist Entra ID P1 in de tenant.' }
+            if ($status -ne 400) { throw }
+            Write-Host '  Serverfilter op protocol niet geaccepteerd; alle geslaagde aanmeldingen ophalen en lokaal filteren (kan even duren)...' -ForegroundColor DarkGray
+            $items = @(Invoke-AlignmentGraph -Uri "$base&`$select=$select&`$top=999" -All |
+                    Where-Object { $script:LegacyClientApps -contains $_.clientAppUsed })
+        }
+
+        foreach ($item in $items) {
+            $item['eventType'] = $type.Label
+            $item
+        }
+    }
 }
 
 function Group-AlignmentLegacySignIn {
-    # Een regel per gebruiker + protocol, gesorteerd op geslaagde aanmeldingen.
+    # Een regel per account + protocol + type (interactief / niet-interactief), meeste aanmeldingen eerst.
     [CmdletBinding()]
     param([object[]] $SignIn = @())
 
-    $SignIn | Group-Object { "$($_.userPrincipalName)|$($_.clientAppUsed)" } | ForEach-Object {
+    $SignIn | Group-Object { "$($_.userPrincipalName)|$($_.clientAppUsed)|$($_.eventType)" } | ForEach-Object {
         $items = @($_.Group)
-        $ok = @($items | Where-Object { $_.status -and [int] $_.status.errorCode -eq 0 })
         $last = $items | Sort-Object { [datetime] $_.createdDateTime } -Descending | Select-Object -First 1
         [pscustomobject]@{
-            Gebruiker  = $items[0].userPrincipalName
-            Protocol   = $items[0].clientAppUsed
-            Geslaagd   = $ok.Count
-            Mislukt    = $items.Count - $ok.Count
-            Laatste    = Format-AlignmentDate $last.createdDateTime
-            LaatsteIP  = $last.ipAddress
+            Account   = $items[0].userPrincipalName
+            Protocol  = $items[0].clientAppUsed
+            Type      = $items[0].eventType
+            Aantal    = $items.Count
+            Laatste   = Format-AlignmentDate $last.createdDateTime
+            LaatsteIP = $last.ipAddress
+            App       = $last.appDisplayName
         }
-    } | Sort-Object @{ Expression = 'Geslaagd'; Descending = $true }, @{ Expression = 'Mislukt'; Descending = $true }, Gebruiker
+    } | Sort-Object Account, Type, @{ Expression = 'Aantal'; Descending = $true }
 }
 
 function Get-AlignmentLegacyAuthUsage {
     [CmdletBinding()]
     param([int] $Days = 30)
 
-    $signIns = Get-AlignmentLegacySignIn -Days $Days
+    $signIns = @(Get-AlignmentLegacySignIn -Days $Days)
     $rows = @(Group-AlignmentLegacySignIn -SignIn $signIns)
-    $success = @($rows | Where-Object Geslaagd -GT 0)
 
-    Write-AlignmentSection -Title "Legacy aanmeldingen, laatste $Days dagen" -Rows $rows -Empty 'Geen legacy aanmeldingen gevonden.'
-    if ($success.Count -gt 0) {
-        $users = @($success.Gebruiker | Select-Object -Unique).Count
-        Write-Host "  $users gebruiker(s) met GESLAAGDE legacy aanmeldingen: blokkeren van legacy authenticatie breekt deze." -ForegroundColor Yellow
-    }
-    elseif ($rows.Count -gt 0) {
-        Write-Host '  Alleen mislukte pogingen (vaak aanvallen): blokkeren raakt geen werkende toepassingen.' -ForegroundColor Green
+    Write-AlignmentSection -Title "Geslaagde legacy aanmeldingen, laatste $Days dagen" -Rows $rows -Empty 'Geen geslaagde legacy aanmeldingen gevonden.'
+    if ($rows.Count -gt 0) {
+        $accounts = @($rows.Account | Select-Object -Unique).Count
+        $nonInteractive = @($rows | Where-Object Type -EQ 'niet-interactief' | ForEach-Object Account | Select-Object -Unique).Count
+        Write-Host "  $accounts account(s) met geslaagde legacy aanmeldingen ($nonInteractive met niet-interactieve). Blokkeren breekt deze." -ForegroundColor Yellow
     }
     else {
         Write-Host '  Legacy authenticatie blokkeren raakt op basis van de logs niemand.' -ForegroundColor Green
