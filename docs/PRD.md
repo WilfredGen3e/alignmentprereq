@@ -23,7 +23,7 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 1. Een interactief menu in PowerShell waarin je met cijfers kiest welke data je opvraagt of welke actie je uitvoert; resultaat verschijnt direct in de console.
 2. Per klanttenant inzicht in wat veilig aan kan: CA-readiness, MFA-registratie, legacy auth, Entra sign-in- en auditlogs, Exchange anti-spam- en forwardinginstellingen.
 3. Gerichte opschoonacties (eerst: uitgeschakelde CA-policies verwijderen) waarbij je zelf selecteert wat weg mag, nooit alles tegelijk.
-4. Toegang via een app-registratie die de module na één keer aanmelden als klantadmin zelf aanmaakt, met een IP-gebonden CA-policy afschermt en weer verwijdert.
+4. Toegang via een app-registratie die de module na één keer aanmelden als klantadmin zelf aanmaakt, beveiligt met een certificaat dat 24 uur geldig is (te verlengen) en weer verwijdert.
 5. Nieuwe checks en acties toevoegen is één bestand plus metadata; ze verschijnen automatisch in het menu.
 6. Installeren met één sh-script en updaten vanuit de GitHub-repository met één commando.
 
@@ -46,10 +46,10 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 **Voorbeeldflow**
 
 1. `Start-AlignmentMenu -TenantId contoso.onmicrosoft.com` opent het menu.
-2. Optie 1: engineer meldt zich één keer aan als klantadmin; de module maakt app, certificaat en (optie 2) de IP-gebonden CA-policy aan.
+2. Optie 1: engineer meldt zich één keer aan als klantadmin; de module maakt app en certificaat (24 uur geldig) aan.
 3. Vanaf dat moment werkt de module app-only: optie 12 toont de CA-policies, optie 15 de anti-spam allow lists, optie 16 de forwardinginstellingen.
 4. Optie 20 toont de uitgeschakelde CA-policies genummerd; de engineer kiest `2,5`, bevestigt, en alleen die twee worden verwijderd.
-5. Optie 4 verwijdert aan het eind de app, de CA-policy en het certificaat.
+5. Optie 4 verwijdert aan het eind de app en het certificaat.
 
 ## Authenticatie en toegang
 
@@ -59,9 +59,9 @@ De module maakt per klanttenant een tijdelijke app-registratie aan, draait de ch
 
 1. Engineer meldt zich één keer delegated aan met een admin-account van de klant (of via GDAP). Dit is alleen nodig voor aanmaken en verwijderen van de app.
 2. In die sessie maakt `New-AlignmentApp` een single-tenant app met service principal, kent de applicatierechten toe, geeft admin consent en uploadt de publieke sleutel van een lokaal gegenereerd certificaat.
-3. In dezelfde sessie maakt `Add-AlignmentAppIpRestriction` een named location met het toegestane IP-adres en een CA-policy die de app vanaf elk ander adres blokkeert.
+3. Is de sessie langer nodig, dan verlengt `Update-AlignmentAppCertificate` het certificaat met 24 uur zonder opnieuw als klantadmin aan te melden.
 4. Daarna werkt alles app-only via `Connect-AlignmentTenant`: uitlezen en de gekozen acties.
-5. `Remove-AlignmentApp` verwijdert CA-policy, named location, roltoewijzing, app en het lokale certificaat.
+5. `Remove-AlignmentApp` verwijdert roltoewijzing, app en het lokale certificaat.
 
 **Applicatierechten**
 
@@ -71,11 +71,17 @@ De module maakt per klanttenant een tijdelijke app-registratie aan, draait de ch
 
 **Rechten van de klantadmin bij aanmaken**
 
-Global Administrator volstaat. Minimaal nodig: Application Administrator (app), Privileged Role Administrator (admin consent en roltoewijzing) en Conditional Access Administrator (named location en CA-policy).
+Global Administrator volstaat. Minimaal nodig: Application Administrator (app) en Privileged Role Administrator (admin consent en roltoewijzing).
 
-**Beperking IP-afscherming**
+**Beveiliging van de app**
 
-Conditional Access voor workload identities vereist een Microsoft Entra Workload ID Premium-licentie in de klanttenant. Zonder die licentie kan de CA-policy niet worden aangemaakt. De module controleert dit vooraf en meldt het; de app is dan alleen beschermd door het certificaat, een korte geldigheid en verwijdering direct na de run.
+Er komt geen IP-gebonden CA-policy, omdat CA voor workload identities een Workload ID Premium-licentie vereist. De app is beveiligd doordat hij kort bestaat en weinig mag:
+
+- Certificaat standaard 24 uur geldig; daarna werkt de app niet meer.
+- Verlengen kan zolang het huidige certificaat nog geldig is, zonder klantadmin.
+- Bij afsluiten vraagt het menu of de app verwijderd moet worden (standaard ja).
+- Schrijfrecht op CA alleen met `-EnableActions`.
+- Privesleutel niet-exporteerbaar in de Windows-certificaatstore of in de macOS-Keychain; geen client secrets.
 
 **Licentie-afhankelijkheid checks**
 
@@ -89,8 +95,8 @@ Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, a
 | --- | --- | --- |
 | `install.sh` | Module installeren vanuit GitHub | `--version`, `--branch` |
 | `Update-AlignmentReadiness` | Nieuwste versie uit de repository installeren | `-Version`, `-Prerelease`, `-KeepOld` |
-| `New-AlignmentApp` | App-registratie en certificaat in klanttenant aanmaken | `-TenantId`, `-AllowedIp`, `-CertificateValidityDays` (standaard 7) |
-| `Add-AlignmentAppIpRestriction` | Named location en CA-policy die de app beperkt tot één of meer IP-adressen | `-TenantId`, `-AllowedIp` |
+| `New-AlignmentApp` | App-registratie en certificaat in klanttenant aanmaken | `-TenantId`, `-CertificateValidityHours` (standaard 24), `-EnableActions` |
+| `Update-AlignmentAppCertificate` | Certificaat verlengen met nog eens 24 uur, zonder opnieuw aan te melden | `-TenantId`, `-ValidityHours` |
 | `Get-AlignmentApp` | Status tonen en achtergebleven apps vinden | `-TenantId` |
 | `Remove-AlignmentApp` | Alle aangemaakte objecten opruimen | `-TenantId`, `-WhatIf` |
 | `Connect-AlignmentTenant` | App-only verbinden met Graph en Exchange Online | `-TenantId` |
@@ -116,19 +122,19 @@ Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, a
 - Naam `AlignmentReadiness-<yyyyMMdd>` plus een vast herkenningsmerk in het notes-veld, zodat de module alleen eigen objecten verwijdert.
 - Certificaat wordt lokaal gegenereerd; alleen de publieke sleutel gaat naar de tenant. Geen client secrets.
 - Wacht tot consent en roltoewijzing actief zijn en test de verbinding voordat hij klaarmeldt.
-- Met `-AllowedIp` roept hij direct `Add-AlignmentAppIpRestriction` aan.
+- Certificaat is standaard 24 uur geldig (`-CertificateValidityHours`).
 - Slaat tenant-ID, app-ID en certificaat-thumbprint lokaal op voor `Connect-AlignmentTenant`.
 
-**Add-AlignmentAppIpRestriction**
+**Update-AlignmentAppCertificate**
 
-- Maakt een named location met de opgegeven IP-adressen (/32) en een herkenbare naam.
-- Maakt een CA-policy: workload identity = deze service principal, alle resources, alle locaties behalve de named location, grant = block. Direct ingeschakeld.
-- Controleert vooraf op Workload ID Premium en stopt met een duidelijke melding als die ontbreekt.
-- Opnieuw aanroepen met een ander IP-adres werkt de named location bij.
+- Maakt een nieuw certificaat (24 uur) en voegt de publieke sleutel toe via de Graph-methode `addKey` van de app zelf. Daarvoor is het huidige, nog geldige certificaat nodig als bewijs; geen klantadmin.
+- Verwijdert daarna het oude certificaat (`removeKey`) en werkt de lokale config bij.
+- Is het certificaat al verlopen, dan kan het alleen opnieuw via optie 1 (klantadmin).
+- Optie 3 toont de resterende geldigheid; het menu waarschuwt vanaf 1 uur voor afloop.
 
 **Remove-AlignmentApp**
 
-- Volgorde: CA-policy, named location, roltoewijzing, service principal, app (ook permanent uit verwijderde items), lokaal certificaat en config.
+- Volgorde: roltoewijzing, service principal, app (ook permanent uit verwijderde items), lokaal certificaat en config.
 - Verwijdert alleen objecten met het herkenningsmerk; ondersteunt `-WhatIf` en `-Confirm`.
 - Meldt wat wel en niet verwijderd is, bijvoorbeeld bij ontbrekende rechten.
 
@@ -143,11 +149,11 @@ Het eerste dat we bouwen is het raamwerk rond de checks: installeren, updaten, a
 `Start-AlignmentMenu` toont een genummerd menu; je kiest met een cijfer en krijgt het resultaat direct als tabel in de console.
 
 ```text
-AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, IP-afscherming: aan)
+AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, certificaat geldig tot 19-12 05:00)
 
  Toegang
    1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
-   2. IP-afscherming toevoegen of wijzigen
+   2. Certificaat verlengen (nog 24 uur)
    3. Status app en verbinding
    4. App-registratie verwijderen
 
@@ -163,7 +169,7 @@ AlignmentReadiness 0.1.0 — contoso.onmicrosoft.com (verbonden via app, IP-afsc
  Acties
   20. Uitgeschakelde CA-policies verwijderen (selectie)
 
-   0. Afsluiten
+   0. Afsluiten (vraagt of de app weg moet)
 
 Keuze:
 ```
@@ -172,7 +178,7 @@ Keuze:
 
 - Na elke optie keert het menu terug; filters (periode, user) worden gevraagd met een standaardwaarde, bijv. 7 dagen.
 - Elke optie is ook direct aan te roepen als functie (bijv. `Get-AlignmentCAPolicy`), zodat het menu alleen een schil is.
-- Optie 1 en 2 vragen om een delegated login; alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
+- Optie 1 vraagt om een delegated login als klantadmin; alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
 - Nummering per groep (1–9 toegang, 10–19 uitlezen, 20+ acties) laat ruimte voor uitbreiding zonder hernummeren.
 
 **Acties: selecteren en bevestigen**
@@ -181,7 +187,7 @@ Keuze:
 2. Je kiest nummers (`2,5` of `1-3`); `alle` vraagt een extra bevestiging.
 3. De module toont wat er weggaat en vraagt `ja` om door te gaan.
 4. Vóór verwijderen wordt elke policy als JSON lokaal opgeslagen, zodat hij terug te zetten is.
-5. De eigen IP-afschermingspolicy van de module wordt nooit als kandidaat getoond. Report-only policies tellen niet als uitgeschakeld.
+5. Report-only policies tellen niet als uitgeschakeld en worden niet als kandidaat getoond.
 
 ## Architectuur en check-framework
 
@@ -206,7 +212,7 @@ alignmentprereq/
   AlignmentReadiness/
     AlignmentReadiness.psd1 / .psm1
     Public/     Start-AlignmentMenu, Invoke-AlignmentReadiness, Connect-AlignmentTenant, Update-AlignmentReadiness,
-                New-AlignmentApp, Add-AlignmentAppIpRestriction, Get-AlignmentApp, Remove-AlignmentApp
+                New-AlignmentApp, Update-AlignmentAppCertificate, Get-AlignmentApp, Remove-AlignmentApp
     Private/    Invoke-GraphPaged, Test-Prerequisites, New-CheckResult, Get-LocalConfig
     Checks/     CA-001.AdminsWithLicenses.ps1, EXO-001.AntiSpamAllowLists.ps1, ...
     Actions/    CA-ACT-01.RemoveDisabledCAPolicies.ps1
@@ -266,7 +272,7 @@ De eerste set dekt Conditional Access, MFA, Entra-logs en Exchange anti-spam; el
 | EXO-002 | Whitelisting buiten anti-spam | Zelfde effect via andere route | EXO: Get-TenantAllowBlockListItems, Get-TransportRule (SetSCL -1) | Allow-entries en mailflowregels die spamfilter overslaan |
 | EXO-003 | Automatische forwarding via outbound policy | Datalekrisico | EXO: Get-HostedOutboundSpamFilterPolicy (AutoForwardingMode), Get-HostedOutboundSpamFilterRule | Policies met forwarding `On` en de afzenders/domeinen waarvoor ze gelden |
 | EXO-004 | Mailboxen die daadwerkelijk forwarden | Koppelt policy aan praktijk | EXO: Get-Mailbox (ForwardingSmtpAddress, ForwardingAddress) | Mailboxen met forwarding, intern of extern |
-| LIC-001 | Entra ID P1/P2 en Workload ID Premium | Bepaalt wat mogelijk is | Graph: subscribedSkus | Geen P1: CA niet mogelijk; geen Workload ID: geen IP-afscherming |
+| LIC-001 | Entra ID P1/P2 aanwezig | Bepaalt wat mogelijk is | Graph: subscribedSkus | Geen P1: CA en sign-in logs via Graph niet mogelijk |
 
 Statussen per check: **Klaar**, **Actie nodig** (kan aan na kleine fix), **Blokkerend** (niet aanzetten), **Niet van toepassing**, **Niet uitgevoerd** (rechten of licentie ontbreken).
 
@@ -302,7 +308,7 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 
 1. **Repo en installatie**: repo-structuur, manifest, `install.sh`, `Update-AlignmentReadiness`, GitHub Actions en eerste release `v0.1.0`.
 2. **App-beheer en menu**: `Start-AlignmentMenu` met opties 1–4, `New-`/`Get-`/`Remove-AlignmentApp` en `Connect-AlignmentTenant`; testen op een eigen testtenant inclusief volledig opruimen.
-3. **IP-afscherming**: `Add-AlignmentAppIpRestriction` met licentiecheck op Workload ID Premium; testen dat de app vanaf een ander IP-adres wordt geblokkeerd.
+3. **Certificaatbeheer**: `Update-AlignmentAppCertificate`, opruimen bij afsluiten en waarschuwing bij bijna verlopen certificaat; testen dat de app na verloop niet meer werkt.
 4. **Eerste uitleesopties**: 12 (CA-policies), 15 (anti-spam allow lists) en 16 (outbound forwarding).
 5. **Eerste actie**: 20 (uitgeschakelde CA-policies verwijderen) met selectie, bevestiging en back-up.
 6. **Uitbreiden**: logs (10, 11), MFA (13), admins met licenties (14), daarna HTML/JSON-rapportage.
@@ -311,8 +317,7 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 
 **Risico’s**
 
-- De app krijgt met `-EnableActions` schrijfrecht op Conditional Access. Misbruik daarvan kan een tenant openzetten; IP-afscherming, korte certificaatgeldigheid en direct verwijderen na gebruik zijn daarom geen luxe.
-- Veel klanten hebben geen Workload ID Premium; dan is de IP-gebonden CA-policy niet mogelijk.
+- De app krijgt met `-EnableActions` schrijfrecht op Conditional Access. Wie de privesleutel steelt, kan binnen de geldigheid de tenant openzetten; daarom 24 uur geldigheid, een goed beschermde sleutel en direct verwijderen na gebruik.
 - Een app blijft achter als `Remove-AlignmentApp` niet draait. `Get-AlignmentApp`, het herkenningsmerk en een korte certificaatgeldigheid beperken de schade.
 - Consent en de Exchange-roltoewijzing kunnen enkele minuten nodig hebben voordat ze werken.
 - Klanten zonder Entra ID P1 leveren geen sign-in logs via Graph; de retentie van 30 dagen kan zelden gebruikte clients missen.
@@ -320,8 +325,8 @@ Fase 1 t/m 3 vormen het eerste raamwerk; daarna groeit het menu per optie.
 
 **Open vragen**
 
-- [ ] Is IP-afscherming verplicht? Zo ja: draaien we niet bij klanten zonder Workload ID Premium, of wel met kortere certificaatgeldigheid?
-- [ ] Welk vast IP-adres (of welke adressen) staan we toe?
+- [ ] Kan de app zichzelf verwijderen (eigenaar van zichzelf met `Application.ReadWrite.OwnedBy`), zodat opruimen zonder tweede login kan?
+- [ ] Werkt verlengen via `addKey` zonder extra applicatierechten?
 - [ ] Welke GDAP-rollen hebben engineers standaard per klant?
 - [ ] Kan Inforcer de baseline-policynamen/ID’s via API leveren voor de mapping?
 - [ ] Welke drempels gelden, bijv. 0 legacy sign-ins of uitzonderingen voor bekende devices?
