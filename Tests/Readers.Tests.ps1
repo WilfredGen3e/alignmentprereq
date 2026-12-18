@@ -166,6 +166,8 @@ Describe 'Select-AlignmentAdmin' {
             $jan.Rollen | Should -Be 'Exchange Administrator (eligible), Global Administrator'
             $jan.Licenties | Should -Be 'SPE_E3'
             $jan.Bron | Should -Be 'lokale AD'
+            $jan.LaatsteInteractief | Should -Match '^01-12-2026'
+            $jan.LaatsteNietInteractief | Should -Be 'nooit'
             ($rows | Where-Object Gebruiker -EQ 'admin@x.nl').Bron | Should -Be 'cloud'
             ($rows | Where-Object Gebruiker -EQ 'admin@x.nl').Licenties | Should -BeNullOrEmpty
         }

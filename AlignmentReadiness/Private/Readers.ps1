@@ -657,8 +657,9 @@ function Select-AlignmentAdmin {
                 Rollen             = $roles -join ', '
                 Licenties          = ($licenses | Sort-Object -Unique) -join ', '
                 Bron               = if ($user.onPremisesSyncEnabled) { 'lokale AD' } else { 'cloud' }
-                AccountAan         = if ($user.accountEnabled) { 'ja' } else { 'nee' }
-                LaatsteInteractief = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
+                AccountAan             = if ($user.accountEnabled) { 'ja' } else { 'nee' }
+                LaatsteInteractief     = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
+                LaatsteNietInteractief = if ($activity -and $activity.lastNonInteractiveSignInDateTime) { Format-AlignmentDate $activity.lastNonInteractiveSignInDateTime } else { 'nooit' }
             }
         } | Sort-Object Gebruiker
 }
@@ -710,7 +711,7 @@ function Get-AlignmentLicensedAdmin {
     $synced = @($admins | Where-Object Bron -EQ 'lokale AD')
 
     Write-AlignmentSection -Title 'Gebruikers met een adminrol en een licentie' -Rows $rows -Empty 'Geen admins met een licentie.'
-    Write-AlignmentSection -Title 'Admins gesynchroniseerd vanuit de lokale Active Directory' -Rows ($synced | Select-Object Gebruiker, Naam, Rollen, AccountAan, LaatsteInteractief) -Empty 'Geen gesynchroniseerde admins: alle admins zijn cloud-accounts.'
+    Write-AlignmentSection -Title 'Admins gesynchroniseerd vanuit de lokale Active Directory' -Rows ($synced | Select-Object Gebruiker, Naam, Rollen, AccountAan, LaatsteInteractief, LaatsteNietInteractief) -Empty 'Geen gesynchroniseerde admins: alle admins zijn cloud-accounts.'
     if ($synced.Count -gt 0) {
         Write-Host '  Een gesynchroniseerd admin-account is via de lokale AD over te nemen; gebruik bij voorkeur cloud-only admins.' -ForegroundColor Yellow
     }
