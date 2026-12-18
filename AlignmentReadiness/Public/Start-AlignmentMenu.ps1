@@ -15,6 +15,7 @@ function Start-AlignmentMenu {
     .EXAMPLE
         Start-AlignmentMenu -TenantId contoso.onmicrosoft.com
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Interactief menu; acties vragen zelf om bevestiging.')]
     [CmdletBinding()]
     param(
         [string] $TenantId,

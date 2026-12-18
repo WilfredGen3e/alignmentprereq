@@ -1,3 +1,8 @@
+BeforeDiscovery {
+    $manifest = Import-PowerShellDataFile (Join-Path $PSScriptRoot '../AlignmentReadiness/AlignmentReadiness.psd1')
+    $script:PublicFunctions = @($manifest.FunctionsToExport | ForEach-Object { @{ Name = $_ } })
+}
+
 BeforeAll {
     $env:ALIGNMENTREADINESS_NOUPDATECHECK = '1'
     $script:ModulePath = Join-Path $PSScriptRoot '../AlignmentReadiness'
@@ -31,9 +36,7 @@ Describe 'Manifest' {
 }
 
 Describe 'Publieke functies' {
-    It '<Name> heeft help met een synopsis' -ForEach @(
-        (Get-Command -Module AlignmentReadiness -CommandType Function | ForEach-Object { @{ Name = $_.Name } })
-    ) {
+    It '<Name> heeft help met een synopsis' -ForEach $script:PublicFunctions {
         (Get-Help $Name).Synopsis | Should -Not -BeNullOrEmpty
         (Get-Help $Name).Synopsis | Should -Not -Match "^\s*$Name"
     }
