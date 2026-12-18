@@ -195,8 +195,34 @@ Describe 'Get-AlignmentPolicyScope' {
     }
 }
 
+Describe 'Resolve-AlignmentTarget' {
+    It 'vouwt een groep uit naar leden en herkent gebruikers en alle gebruikers' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph {
+                switch -Regex ($Uri) {
+                    'transitiveMembers' { @(@{ id = 'u2'; displayName = 'Piet'; userPrincipalName = 'piet@x.nl'; accountEnabled = $true }); break }
+                    '/groups/g1' { @{ id = 'g1'; displayName = 'MFA uitzondering' }; break }
+                    '/users/u1' { @{ id = 'u1'; displayName = 'Jan'; userPrincipalName = 'jan@x.nl'; accountEnabled = $false }; break }
+                    default { throw '404' }
+                }
+            }
+            $g = @(Resolve-AlignmentTarget -Target @{ id = 'g1'; targetType = 'group' })
+            $g.Count | Should -Be 1
+            $g[0].Via | Should -Be 'groep: MFA uitzondering'
+            $g[0].Gebruiker | Should -Be 'piet@x.nl'
+
+            $u = Resolve-AlignmentTarget -Target @{ id = 'u1'; targetType = 'user' }
+            $u.Via | Should -Be 'direct'
+            $u.AccountAan | Should -Be 'nee'
+
+            (Resolve-AlignmentTarget -Target @{ id = 'all_users'; targetType = 'group' }).Via | Should -Be 'alle gebruikers'
+            (Resolve-AlignmentTarget -Target @{ id = 'weg'; targetType = 'user' }).Gebruiker | Should -BeLike '*niet gevonden*'
+        }
+    }
+}
+
 Describe 'Uitleesopties' {
-    It 'optie <_> vraagt een verbinding' -ForEach @(11, 12, 13, 14, 15, 16, 17, 18, 19) {
+    It 'optie <_> vraagt een verbinding' -ForEach @(10, 11, 12, 13, 14, 15, 16, 17, 18, 19) {
         InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
             ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }

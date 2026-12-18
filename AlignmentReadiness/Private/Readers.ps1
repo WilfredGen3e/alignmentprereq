@@ -854,3 +854,105 @@ function Get-AlignmentAntiPhishOverview {
     }
     Write-AlignmentSection -Title 'Tenant Allow/Block List: toegestane spoofing' -Rows $spoof -Empty 'Geen toegestane spoofing.'
 }
+
+# ---- 10. Registratiecampagne (Authenticator) -----------------------------------
+
+function ConvertTo-AlignmentCampaignState {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string] $State)
+
+    switch ($State) {
+        'enabled' { 'aan' }
+        'disabled' { 'UIT' }
+        'default' { 'Microsoft-managed (standaard)' }
+        default { $State }
+    }
+}
+
+function Resolve-AlignmentTarget {
+    <#
+    .SYNOPSIS
+        Zet een include/exclude-target (gebruiker of groep) om naar gebruikersregels.
+        Groepen worden uitgevouwen naar hun (geneste) leden.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [object] $Target)
+
+    $id = [string] $Target.id
+    if ($id -eq 'all_users') {
+        [pscustomobject]@{ Via = 'alle gebruikers'; Id = $null; Gebruiker = '(alle gebruikers)'; Naam = ''; AccountAan = '' }
+        return
+    }
+
+    if ("$($Target.targetType)" -eq 'group') {
+        $group = try { Invoke-AlignmentGraph -Uri "/v1.0/groups/$id`?`$select=id,displayName" } catch { $null }
+        $via = if ($group) { "groep: $($group.displayName)" } else { "groep: $id (niet gevonden)" }
+        if (-not $group) { return [pscustomobject]@{ Via = $via; Id = $null; Gebruiker = ''; Naam = ''; AccountAan = '' } }
+        $members = @(Invoke-AlignmentGraph -Uri "/v1.0/groups/$id/transitiveMembers/microsoft.graph.user?`$select=id,displayName,userPrincipalName,accountEnabled&`$top=999" -All)
+        if ($members.Count -eq 0) {
+            return [pscustomobject]@{ Via = $via; Id = $null; Gebruiker = '(groep is leeg)'; Naam = ''; AccountAan = '' }
+        }
+        foreach ($m in $members) {
+            [pscustomobject]@{ Via = $via; Id = $m.id; Gebruiker = $m.userPrincipalName; Naam = $m.displayName; AccountAan = if ($m.accountEnabled) { 'ja' } else { 'nee' } }
+        }
+        return
+    }
+
+    $user = try { Invoke-AlignmentGraph -Uri "/v1.0/users/$id`?`$select=id,displayName,userPrincipalName,accountEnabled" } catch { $null }
+    if ($user) {
+        [pscustomobject]@{ Via = 'direct'; Id = $user.id; Gebruiker = $user.userPrincipalName; Naam = $user.displayName; AccountAan = if ($user.accountEnabled) { 'ja' } else { 'nee' } }
+    }
+    else {
+        [pscustomobject]@{ Via = 'direct'; Id = $null; Gebruiker = "$id (niet gevonden)"; Naam = ''; AccountAan = '' }
+    }
+}
+
+function Get-AlignmentRegistrationCampaign {
+    [CmdletBinding()]
+    param()
+
+    $policy = Invoke-AlignmentGraph -Uri '/v1.0/policies/authenticationMethodsPolicy'
+    $campaign = $policy.registrationEnforcement.authenticationMethodsRegistrationCampaign
+    if (-not $campaign) { throw 'Registratiecampagne niet gevonden in het methodenbeleid.' }
+
+    $state = ConvertTo-AlignmentCampaignState $campaign.state
+    Write-Host ''
+    Write-Host 'Registratiecampagne (Microsoft Authenticator)' -ForegroundColor Cyan
+    Write-Host '  Status:            ' -NoNewline
+    Write-Host $state -ForegroundColor $(if ($campaign.state -eq 'disabled') { 'Red' } elseif ($campaign.state -eq 'enabled') { 'Green' } else { 'Yellow' })
+    Write-Host "  Uitstellen mag:    $($campaign.snoozeDurationInDays) dag(en)"
+    $limited = if ($campaign.enforceRegistrationAfterAllowedSnoozes) { 'ja (na 3 keer uitstellen verplicht)' } else { 'nee (onbeperkt uitstellen)' }
+    Write-Host "  Beperkt uitstellen: $limited"
+
+    $include = @($campaign.includeTargets | ForEach-Object { Resolve-AlignmentTarget -Target $_ } | Select-Object -ExpandProperty Via -Unique)
+    Write-Host "  Geldt voor:        $(if ($include) { $include -join '; ' } else { '-' })"
+
+    $excluded = @($campaign.excludeTargets | ForEach-Object { Resolve-AlignmentTarget -Target $_ })
+    $rows = foreach ($e in $excluded) {
+        $methods = ''
+        if ($e.Id) {
+            try {
+                $reg = Invoke-AlignmentGraph -Uri "/v1.0/reports/authenticationMethods/userRegistrationDetails/$($e.Id)"
+                $methods = @($reg.methodsRegistered) -join ', '
+                if (-not $methods) { $methods = 'geen' }
+            }
+            catch {
+                $methods = 'onbekend'
+            }
+        }
+        [pscustomobject]@{
+            Gebruiker  = $e.Gebruiker
+            Naam       = $e.Naam
+            Via        = $e.Via
+            AccountAan = $e.AccountAan
+            Methoden   = $methods
+        }
+    }
+    Write-AlignmentSection -Title 'Uitgesloten van de registratiecampagne' -Rows ($rows | Sort-Object Via, Gebruiker) -Empty 'Niemand uitgesloten.'
+
+    $noAuth = @($rows | Where-Object { $_.Methoden -and $_.Methoden -notmatch 'microsoftAuthenticator' -and $_.Methoden -ne 'onbekend' })
+    if ($noAuth.Count -gt 0) {
+        Write-Host "  $($noAuth.Count) uitgesloten gebruiker(s) hebben geen Authenticator geregistreerd." -ForegroundColor Yellow
+    }
+}

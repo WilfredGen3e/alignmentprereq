@@ -1,5 +1,9 @@
 # Menuopties om data uit de tenant op te vragen (read-only).
 
+Register-AlignmentMenuOption -Number 10 -Group Uitlezen -Label 'MFA: registratiecampagne (status en wie is uitgesloten)' -RequiresConnection -Action {
+    Get-AlignmentRegistrationCampaign
+}
+
 Register-AlignmentMenuOption -Number 11 -Group Uitlezen -Label 'Anti-phishing: uitgesloten domeinen/afzenders en afwijkende policies' -RequiresConnection -Action {
     Get-AlignmentAntiPhishOverview
 }
