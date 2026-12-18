@@ -4,7 +4,7 @@ Register-AlignmentMenuOption -Number 12 -Group Uitlezen -Label 'Conditional Acce
     Get-AlignmentCAPolicyOverview
 }
 
-Register-AlignmentMenuOption -Number 13 -Group Uitlezen -Label 'MFA: wie gebruikt voice call, kan het veilig uit?' -RequiresConnection -Action {
+Register-AlignmentMenuOption -Number 13 -Group Uitlezen -Label 'MFA: wie gebruikt voice call/SMS, kan het veilig uit?' -RequiresConnection -Action {
     Get-AlignmentVoiceCallUsage
 }
 

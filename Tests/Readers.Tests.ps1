@@ -111,13 +111,21 @@ Describe 'Select-AlignmentVoiceFinding' {
         )
     }
 
-    It 'beoordeelt de gevolgen per gebruiker' {
+    It 'beoordeelt de gevolgen van voice en SMS uit' {
         InModuleScope AlignmentReadiness -Parameters @{ R = $script:Reg } {
-            $rows = @(Select-AlignmentVoiceFinding -Registration $R -SmsEnabled $true)
+            $rows = @(Select-AlignmentVoiceFinding -Registration $R)
             $rows.Gebruiker | Should -Be @('voicepref@x.nl', 'alleenmobiel@x.nl', 'kantoor@x.nl')
             ($rows | Where-Object Gebruiker -EQ 'kantoor@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
-            ($rows | Where-Object Gebruiker -EQ 'alleenmobiel@x.nl').Gevolg | Should -BeLike '*alleen SMS*'
+            ($rows | Where-Object Gebruiker -EQ 'alleenmobiel@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
+            ($rows | Where-Object Gebruiker -EQ 'voicepref@x.nl').Gevolg | Should -BeLike 'Let op*'
             ($rows | Where-Object Gebruiker -EQ 'voicepref@x.nl').Admin | Should -Be 'ja'
+        }
+    }
+
+    It 'meldt voorkeur SMS met app als Let op' {
+        InModuleScope AlignmentReadiness {
+            $reg = @(@{ userPrincipalName = 'smspref@x.nl'; methodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone'); userPreferredMethodForSecondaryAuthentication = 'sms' })
+            (Select-AlignmentVoiceFinding -Registration $reg).Gevolg | Should -BeLike 'Let op*'
         }
     }
 
@@ -128,13 +136,6 @@ Describe 'Select-AlignmentVoiceFinding' {
             $row = Select-AlignmentVoiceFinding -Registration $reg -SignInById $si
             $row.LaatsteInteractief | Should -Match '^01-12-2026'
             $row.LaatsteNietInteractief | Should -Be 'nooit'
-        }
-    }
-
-    It 'is blokkerend bij alleen telefoon als SMS uit staat' {
-        InModuleScope AlignmentReadiness -Parameters @{ R = $script:Reg } {
-            $rows = @(Select-AlignmentVoiceFinding -Registration $R -SmsEnabled $false)
-            ($rows | Where-Object Gebruiker -EQ 'alleenmobiel@x.nl').Gevolg | Should -BeLike 'BLOKKEREND*'
         }
     }
 }

@@ -482,14 +482,13 @@ $script:StrongMethods = @(
 function Select-AlignmentVoiceFinding {
     <#
     .SYNOPSIS
-        Beoordeelt per gebruiker wat het uitschakelen van voice call betekent.
-        Blokkerend: alleen een kantoornummer (kan alleen bellen), geen andere methode.
-        Let op: voice is de voorkeursmethode, of alleen telefoon (dan blijft alleen SMS over).
+        Beoordeelt per gebruiker wat het uitschakelen van voice call en SMS betekent.
+        Blokkerend: alleen telefoon (voice/SMS), geen app of sleutel.
+        Let op: wel een app of sleutel, maar de voorkeursmethode is voice of SMS.
     #>
     [CmdletBinding()]
     param(
         [object[]] $Registration = @(),
-        [bool] $SmsEnabled = $true,
         # Optioneel: signInActivity per gebruikers-ID voor de kolommen met laatste aanmelding.
         [hashtable] $SignInById
     )
@@ -499,17 +498,13 @@ function Select-AlignmentVoiceFinding {
         $preferred = "$($r.userPreferredMethodForSecondaryAuthentication)"
         $phone = @($methods | Where-Object { $script:PhoneMethods -contains $_ })
         $strong = @($methods | Where-Object { $script:StrongMethods -contains $_ })
-        $prefersVoice = $preferred -like 'voice*'
+        $prefersPhone = $preferred -like 'voice*' -or $preferred -eq 'sms'
 
-        if ($phone.Count -eq 0 -and -not $prefersVoice) { continue }
+        if ($phone.Count -eq 0 -and -not $prefersPhone) { continue }
 
-        $canSms = $SmsEnabled -and ($phone | Where-Object { $_ -ne 'officePhone' })
-        $impact = if ($strong.Count -gt 0) {
-            if ($prefersVoice) { 'Let op: voorkeur is voice, wel een app/sleutel (voorkeur laten wijzigen)' } else { $null }
-        }
-        elseif ($canSms) { 'Let op: alleen telefoon, na uitschakelen alleen SMS' }
-        else { 'BLOKKEREND: geen andere methode' }
-
+        $impact = if ($strong.Count -eq 0) { 'BLOKKEREND: alleen telefoon, geen app of sleutel' }
+        elseif ($prefersPhone) { 'Let op: voorkeur is voice/SMS, wel een app of sleutel (voorkeur laten wijzigen)' }
+        else { $null }
         if (-not $impact) { continue }
 
         $row = [ordered]@{
@@ -541,12 +536,10 @@ function Get-AlignmentVoiceCallUsage {
             $configs[$id] = $null
         }
     }
-    $voiceState = if ($configs.Voice) { $configs.Voice.state } else { 'onbekend' }
-    $smsEnabled = -not $configs.Sms -or $configs.Sms.state -eq 'enabled'
-
     Write-Host ''
-    Write-Host "Voice call in het methodenbeleid: $voiceState" -ForegroundColor Cyan
-    Write-Host "SMS in het methodenbeleid: $(if ($configs.Sms) { $configs.Sms.state } else { 'onbekend' })"
+    Write-Host 'Methodenbeleid' -ForegroundColor Cyan
+    Write-Host "  Voice call: $(if ($configs.Voice) { $configs.Voice.state } else { 'onbekend' })"
+    Write-Host "  SMS:        $(if ($configs.Sms) { $configs.Sms.state } else { 'onbekend' })"
 
     try {
         $registrations = @(Invoke-AlignmentGraph -Uri '/v1.0/reports/authenticationMethods/userRegistrationDetails?$top=999' -All)
@@ -567,9 +560,9 @@ function Get-AlignmentVoiceCallUsage {
         $signIn = $null
     }
 
-    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SmsEnabled $smsEnabled -SignInById $signIn |
+    $rows = @(Select-AlignmentVoiceFinding -Registration $registrations -SignInById $signIn |
             Sort-Object @{ Expression = { $_.Gevolg -notlike 'BLOKKEREND*' } }, Gebruiker)
-    Write-AlignmentSection -Title 'Gebruikers voor wie uitschakelen van voice call iets betekent' -Rows $rows -Empty 'Niemand: voice call kan veilig uit.'
+    Write-AlignmentSection -Title 'Gebruikers voor wie uitschakelen van voice call en SMS iets betekent' -Rows $rows -Empty 'Niemand: voice call en SMS kunnen veilig uit.'
 
     $blocking = @($rows | Where-Object Gevolg -Like 'BLOKKEREND*').Count
     if ($rows.Count -eq 0) { return }
@@ -577,7 +570,7 @@ function Get-AlignmentVoiceCallUsage {
         Write-Host "  $blocking gebruiker(s) hebben geen andere methode: eerst Authenticator laten registreren." -ForegroundColor Yellow
     }
     else {
-        Write-Host '  Niemand raakt de toegang kwijt; wel voorkeuren aanpassen of SMS als terugval accepteren.' -ForegroundColor Green
+        Write-Host '  Niemand raakt de toegang kwijt; wel de voorkeursmethode van deze gebruikers laten aanpassen.' -ForegroundColor Green
     }
     Write-Host "  Gecontroleerd: $($registrations.Count) gebruiker(s)." -ForegroundColor DarkGray
 }
