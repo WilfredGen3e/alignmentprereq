@@ -27,6 +27,10 @@ function Start-AlignmentMenu {
     if (-not $SkipUpdateCheck -and $env:ALIGNMENTREADINESS_NOUPDATECHECK -ne '1') {
         try {
             $newer = Test-AlignmentUpdateAvailable
+            if ($newer) {
+                # De cache kan achterlopen; bij een gevonden update de actuele versie opvragen.
+                try { $newer = (Get-AlignmentRelease -TimeoutSec 5).Version } catch { Write-Verbose 'Actuele versie niet opgehaald.' }
+            }
             if ($newer -and (Read-AlignmentConfirmation -Prompt "Versie $newer is beschikbaar (nu $(Get-AlignmentInstalledVersion)). Nu bijwerken?")) {
                 Update-AlignmentReadiness | Out-Null
                 Write-Host 'Start het menu opnieuw in een nieuwe sessie met: alignment' -ForegroundColor Green

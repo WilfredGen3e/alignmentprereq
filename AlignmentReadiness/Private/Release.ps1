@@ -83,7 +83,7 @@ function Test-AlignmentUpdateAvailable {
     <#
     .SYNOPSIS
         Geeft de nieuwere versie terug als die er is, anders niets.
-        Controleert online maximaal een keer per 24 uur; het resultaat wordt gecachet.
+        Controleert online maximaal een keer per uur; het resultaat wordt gecachet.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -97,7 +97,7 @@ function Test-AlignmentUpdateAvailable {
     if (-not $Force -and (Test-Path $cacheFile)) {
         try {
             $cache = Get-Content $cacheFile -Raw | ConvertFrom-Json
-            if (([datetime]::UtcNow - [datetime] $cache.CheckedUtc).TotalHours -lt 24) {
+            if (([datetime]::UtcNow - [datetime] $cache.CheckedUtc).TotalHours -lt 1) {
                 $latest = $cache.Latest
             }
         }

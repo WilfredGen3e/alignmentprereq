@@ -44,7 +44,7 @@ Beide scripts installeren ook de benodigde modules (`Microsoft.Graph.Authenticat
 alignment
 ```
 
-Dat is het enige commando dat je hoeft te onthouden. Bij het starten controleert het menu of de benodigde modules aanwezig zijn (en biedt aan ze te installeren) en of er een nieuwere versie is. Daarna kies je met cijfers wat je wilt zien of doen.
+Dat is het enige commando dat je hoeft te onthouden. Bij het starten controleert het menu of de benodigde modules aanwezig zijn (en biedt aan ze te installeren) en of er een nieuwere versie is (hooguit een keer per uur). Daarna kies je met cijfers wat je wilt zien of doen.
 
 | Nummers | Groep |
 | --- | --- |

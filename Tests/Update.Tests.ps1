@@ -34,7 +34,7 @@ Describe 'Test-AlignmentUpdateAvailable' {
         Remove-Item $script:TestData -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It 'gebruikt de cache binnen 24 uur en gaat niet online' {
+    It 'gebruikt de cache binnen een uur en gaat niet online' {
         InModuleScope AlignmentReadiness -Parameters @{ Dir = $script:TestData } {
             Mock Get-AlignmentDataPath { $Dir }
             Mock Get-AlignmentInstalledVersion { '0.1.0' }
@@ -51,7 +51,7 @@ Describe 'Test-AlignmentUpdateAvailable' {
             Mock Get-AlignmentDataPath { $Dir }
             Mock Get-AlignmentInstalledVersion { '0.2.0' }
             Mock Get-AlignmentRelease { [pscustomobject]@{ Version = '0.2.0' } }
-            @{ CheckedUtc = [datetime]::UtcNow.AddDays(-2).ToString('o'); Latest = '0.1.0' } | ConvertTo-Json | Set-Content (Join-Path $Dir 'updatecheck.json')
+            @{ CheckedUtc = [datetime]::UtcNow.AddHours(-2).ToString('o'); Latest = '0.1.0' } | ConvertTo-Json | Set-Content (Join-Path $Dir 'updatecheck.json')
 
             Test-AlignmentUpdateAvailable | Should -BeNullOrEmpty
             Should -Invoke Get-AlignmentRelease -Times 1
