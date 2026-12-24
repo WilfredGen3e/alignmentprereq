@@ -34,3 +34,11 @@ Register-AlignmentMenuOption -Number 5 -Group Toegang -Label 'Verbinden met een 
     $config = Select-AlignmentItem -Items $configs -Title 'Kies een tenant' -Columns DefaultDomain, AppId, CertificateNotAfter
     if ($config) { Connect-AlignmentTenant -TenantId $config.TenantId }
 }
+
+Register-AlignmentMenuOption -Number 6 -Group Toegang -Label 'Rechten van bestaande app bijwerken (aanmelden als klantadmin)' -Action {
+    $config = Resolve-AlignmentTargetConfig
+    if (-not $config) { return }
+    $actions = $config.ActionsEnabled -or
+        (Read-AlignmentConfirmation -Prompt 'Ook acties toestaan (CA-policies verwijderen, accounts uitschakelen of verwijderen; opties 20-22)?' -Default $false)
+    Update-AlignmentAppPermission -Config $config -EnableActions:$actions -Confirm:$false
+}

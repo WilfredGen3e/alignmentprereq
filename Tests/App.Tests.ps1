@@ -254,3 +254,117 @@ Describe 'Remove-AlignmentAppObject' {
         }
     }
 }
+
+Describe 'Update-AlignmentAppPermission' {
+    BeforeEach {
+        InModuleScope AlignmentReadiness {
+            $script:Session = $null
+            $script:Writes = [System.Collections.Generic.List[object]]::new()
+            $script:Tags = @('AlignmentReadiness')
+            $script:Granted = @($script:GraphReadPermissions) + 'Policy.ReadWrite.ConditionalAccess'
+            $script:ReaderRole = $script:GlobalReaderRoleId
+            $script:TestConfig = [pscustomobject]@{
+                TenantId = 't1'; DefaultDomain = 'contoso.nl'; AppObjectId = 'app-obj'; ActionsEnabled = $true; ExchangeEnabled = $true
+                CertificateNotAfter = (Get-Date).AddHours(5).ToString('o')
+            }
+            if (-not (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue)) { function global:Disconnect-MgGraph { } }
+            Mock Connect-AlignmentDelegated { }
+            Mock Disconnect-MgGraph { }
+            Mock Disconnect-AlignmentTenant { $script:Session = $null }
+            Mock Connect-AlignmentTenant { }
+            Mock Wait-AlignmentAppPermission { $true }
+            Mock Save-AlignmentTenantConfig { }
+            Mock Read-AlignmentConfirmation { $true }
+            Mock Write-Host { }
+            Mock Invoke-AlignmentGraph {
+                if ($Method -and $Method -ne 'GET') { $script:Writes.Add(@{ Method = $Method; Uri = $Uri; Body = $Body }); return }
+                switch -Regex ($Uri) {
+                    '/applications/app-obj' {
+                        @{ id = 'app-obj'; appId = 'app-id'; displayName = 'App'; tags = $script:Tags; requiredResourceAccess = @(
+                                @{ resourceAppId = $script:GraphAppId; resourceAccess = @(@{ id = 'role-Policy.Read.All'; type = 'Role' }, @{ id = 'eigen-scope'; type = 'Scope' }) }
+                                @{ resourceAppId = 'andere-api'; resourceAccess = @(@{ id = 'iets'; type = 'Role' }) }) }
+                    }
+                    "appId='00000003" {
+                        @{ id = 'graph-sp'; displayName = 'Microsoft Graph'; appRoles = @(
+                                foreach ($n in $script:GraphReadPermissions + $script:GraphActionPermissions) { @{ id = "role-$n"; value = $n; allowedMemberTypes = @('Application') } }) }
+                    }
+                    "appId='00000002" { @{ id = 'exo-sp'; displayName = 'Exchange'; appRoles = @(@{ id = 'role-exo'; value = 'Exchange.ManageAsApp'; allowedMemberTypes = @('Application') }) } }
+                    'servicePrincipals\?' { @{ id = 'sp-id' } }
+                    'appRoleAssignments' {
+                        $script:Granted | ForEach-Object { @{ resourceId = 'graph-sp'; appRoleId = "role-$_" } }
+                        @{ resourceId = 'exo-sp'; appRoleId = 'role-exo' }
+                    }
+                    'directory/roleAssignments' { @{ roleDefinitionId = $script:ReaderRole } }
+                }
+            }
+        }
+    }
+    AfterEach { InModuleScope AlignmentReadiness { $script:Session = $null } }
+
+    It 'voegt alleen ontbrekende rechten toe en behoudt wat er al staat' {
+        InModuleScope AlignmentReadiness {
+            Update-AlignmentAppPermission -Config $script:TestConfig -Confirm:$false
+
+            @($script:Writes | Where-Object Method -EQ 'POST' | ForEach-Object { $_.Body.appRoleId }) |
+                Should -Be @('role-User.EnableDisableAccount.All', 'role-User.Read.All', 'role-User.DeleteRestore.All')
+            $rra = @($script:Writes | Where-Object Method -EQ 'PATCH')[0].Body.requiredResourceAccess
+            $graph = ($rra | Where-Object { $_.resourceAppId -eq $script:GraphAppId }).resourceAccess
+            @($graph | Where-Object { $_.id -eq 'eigen-scope' }).type | Should -Be 'Scope'
+            @($graph | Where-Object { $_.id -eq 'role-Policy.Read.All' }).Count | Should -Be 1
+            $graph.id | Should -Contain 'role-User.DeleteRestore.All'
+            $rra.resourceAppId | Should -Contain 'andere-api'
+            Should -Invoke Wait-AlignmentAppPermission -Times 1 -Exactly -ParameterFilter { $Permission -contains 'User.DeleteRestore.All' }
+        }
+    }
+
+    It 'geeft een leesapp geen schrijfrechten, tenzij daarom gevraagd is' {
+        InModuleScope AlignmentReadiness {
+            $script:Granted = $script:GraphReadPermissions
+            $script:TestConfig.ActionsEnabled = $false
+            Update-AlignmentAppPermission -Config $script:TestConfig -Confirm:$false
+            $script:Writes.Count | Should -Be 0
+            $script:TestConfig.ActionsEnabled | Should -BeFalse
+
+            Update-AlignmentAppPermission -Config $script:TestConfig -EnableActions -Confirm:$false
+            @($script:Writes | Where-Object Method -EQ 'POST').Count | Should -Be 4
+            $script:TestConfig.ActionsEnabled | Should -BeTrue
+        }
+    }
+
+    It 'wijst Global Reader toe als die ontbreekt' {
+        InModuleScope AlignmentReadiness {
+            $script:ReaderRole = 'andere-rol'
+            Update-AlignmentAppPermission -Config $script:TestConfig -Confirm:$false
+            @($script:Writes | Where-Object { $_.Uri -like '*directory/roleAssignments' }).Body.roleDefinitionId | Should -Be $script:GlobalReaderRoleId
+        }
+    }
+
+    It 'wijzigt niets zonder bevestiging en herstelt de verbinding' {
+        InModuleScope AlignmentReadiness {
+            $script:Session = [pscustomobject]@{ TenantId = 't1' }
+            Mock Read-AlignmentConfirmation { $false }
+            Update-AlignmentAppPermission -Config $script:TestConfig -Confirm:$false
+            $script:Writes.Count | Should -Be 0
+            Should -Invoke Save-AlignmentTenantConfig -Times 0
+            Should -Invoke Wait-AlignmentAppPermission -Times 0
+            Should -Invoke Connect-AlignmentTenant -Times 1 -Exactly
+        }
+    }
+
+    It 'weigert een app zonder tag van deze module' {
+        InModuleScope AlignmentReadiness {
+            $script:Tags = @()
+            { Update-AlignmentAppPermission -Config $script:TestConfig -Confirm:$false } | Should -Throw '*niet door deze module*'
+            $script:Writes.Count | Should -Be 0
+        }
+    }
+
+    It 'wacht niet op inloggen als het certificaat verlopen is' {
+        InModuleScope AlignmentReadiness {
+            $script:TestConfig.CertificateNotAfter = (Get-Date).AddHours(-1).ToString('o')
+            Update-AlignmentAppPermission -Config $script:TestConfig -Confirm:$false
+            Should -Invoke Wait-AlignmentAppPermission -Times 0
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*optie 2*' }
+        }
+    }
+}

@@ -176,17 +176,33 @@ function New-AlignmentApp {
         Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
     }
 
+    if (-not (Wait-AlignmentAppPermission -TenantId $config.TenantId -Permission $graphPermissions -Done 'aangemaakt')) { return }
+
+    $actions = if ($config.ActionsEnabled) { 'aan' } else { 'uit' }
+    Write-Host "Klaar: verbonden met $defaultDomain. Certificaat geldig tot $(([datetime] $config.CertificateNotAfter).ToString('dd-MM HH:mm')), acties $actions." -ForegroundColor Green
+}
+
+function Wait-AlignmentAppPermission {
     # Consent en rollen hebben even nodig voordat ze werken. Een token bevat alleen de rechten
     # die actief waren bij uitgifte; daarom wachten tot alle gevraagde rechten in het token staan.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [string] $TenantId,
+        [Parameter(Mandatory)] [string[]] $Permission,
+        # Wat er met de app is gebeurd, voor de melding als het te lang duurt.
+        [Parameter(Mandatory)] [string] $Done
+    )
+
     Write-Host 'Wachten tot de app kan inloggen met alle rechten (kan 1-3 minuten duren)...'
     $deadline = (Get-Date).AddMinutes(5)
     $missing = @()
     while ($true) {
         try {
-            Connect-AlignmentTenant -TenantId $config.TenantId -Quiet
+            Connect-AlignmentTenant -TenantId $TenantId -Quiet
             $granted = @((Get-MgContext).Scopes)
-            $missing = @($graphPermissions | Where-Object { $granted -notcontains $_ })
-            if ($missing.Count -eq 0) { break }
+            $missing = @($Permission | Where-Object { $granted -notcontains $_ })
+            if ($missing.Count -eq 0) { return $true }
             Write-Verbose "Nog niet in token: $($missing -join ', ')"
         }
         catch {
@@ -194,14 +210,124 @@ function New-AlignmentApp {
         }
         if ((Get-Date) -gt $deadline) {
             $what = if ($missing.Count -gt 0) { "nog niet alle rechten actief ($($missing -join ', '))" } else { 'inloggen lukt nog niet' }
-            Write-Host "App is aangemaakt, maar $what. Probeer over een paar minuten optie 5." -ForegroundColor Yellow
-            return
+            Write-Host "App is $Done, maar $what. Probeer over een paar minuten optie 5." -ForegroundColor Yellow
+            return $false
         }
         Start-Sleep -Seconds 15
     }
+}
 
-    $actions = if ($config.ActionsEnabled) { 'aan' } else { 'uit' }
-    Write-Host "Klaar: verbonden met $defaultDomain. Certificaat geldig tot $(([datetime] $config.CertificateNotAfter).ToString('dd-MM HH:mm')), acties $actions." -ForegroundColor Green
+function Update-AlignmentAppPermission {
+    <#
+    .SYNOPSIS
+        Geeft een bestaande app de rechten die deze versie van de module nodig heeft. App en certificaat blijven gelijk.
+        Voegt alleen toe wat ontbreekt; bestaande rechten blijven staan. Vraagt een login als klantadmin.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)] [pscustomobject] $Config,
+        # Ook schrijfrechten voor acties. Een app waarop acties al aan staan, houdt en krijgt die altijd.
+        [switch] $EnableActions
+    )
+
+    $actions = [bool] ($EnableActions -or $Config.ActionsEnabled)
+    $permissions = @($script:GraphReadPermissions)
+    if ($actions) { $permissions += $script:GraphActionPermissions }
+
+    $reconnect = [bool] $script:Session
+    if ($script:Session) { Disconnect-AlignmentTenant }
+    try {
+        Connect-AlignmentDelegated -TenantId $Config.TenantId -Scopes $script:SetupScopes -Reason "rechten van de app voor $($Config.DefaultDomain) bijwerken (optie 6)" | Out-Null
+
+        try { $app = Invoke-AlignmentGraph -Uri "/v1.0/applications/$($Config.AppObjectId)?`$select=id,appId,displayName,tags,requiredResourceAccess" }
+        catch {
+            if ((Get-AlignmentHttpStatus $_) -eq 404) { throw 'De app bestaat niet meer in de tenant. Maak een nieuwe aan met optie 1.' }
+            throw
+        }
+        if ($app.tags -notcontains $script:AppTag) { throw "App $($app.displayName) is niet door deze module aangemaakt; niet gewijzigd." }
+        $sp = @(Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals?`$filter=appId eq '$($app.appId)'&`$select=id" -All) | Select-Object -First 1
+        if (-not $sp) { throw 'De service principal van de app ontbreekt in de tenant. Maak de app opnieuw aan met optie 1.' }
+
+        $access = @(Get-AlignmentResourceAccess -ResourceAppId $script:GraphAppId -Permission $permissions)
+        $exchange = Get-AlignmentResourceAccess -ResourceAppId $script:ExchangeAppId -Permission $script:ExchangePermissions
+        if ($exchange) { $access += $exchange }
+
+        $granted = @(Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$($sp.id)/appRoleAssignments" -All | ForEach-Object { "$($_.resourceId)/$($_.appRoleId)" })
+        $missing = @(foreach ($a in $access) {
+                foreach ($role in $a.Roles) {
+                    if ($granted -notcontains "$($a.ResourceSpId)/$($role.Id)") {
+                        [pscustomobject]@{ Name = $role.Name; Id = $role.Id; ResourceSpId = $a.ResourceSpId; DisplayName = $a.DisplayName }
+                    }
+                }
+            })
+        $needsReader = $exchange -and @(Invoke-AlignmentGraph -Uri "/v1.0/roleManagement/directory/roleAssignments?`$filter=principalId eq '$($sp.id)'" -All |
+                Where-Object { $_.roleDefinitionId -eq $script:GlobalReaderRoleId }).Count -eq 0
+
+        if ($missing.Count -gt 0 -or $needsReader) {
+            Write-Host "Toe te voegen aan $($app.displayName):" -ForegroundColor Yellow
+            $missing | ForEach-Object { Write-Host "  - $($_.Name) ($($_.DisplayName))" }
+            if ($needsReader) { Write-Host '  - Entra-rol Global Reader (nodig voor Exchange Online)' }
+            if (-not (Read-AlignmentConfirmation -Prompt 'Deze rechten toevoegen?' -Default $false)) {
+                Write-Host 'Geannuleerd; er is niets gewijzigd.'
+                return
+            }
+            if (-not $PSCmdlet.ShouldProcess($Config.DefaultDomain, 'Rechten van de app bijwerken')) { return }
+
+            # PATCH vervangt de hele lijst; daarom samenvoegen met wat er al in staat.
+            $required = [ordered]@{}
+            foreach ($r in $app.requiredResourceAccess) {
+                $required[[string] $r.resourceAppId] = @($r.resourceAccess | ForEach-Object { @{ id = $_.id; type = $_.type } })
+            }
+            foreach ($a in $access) {
+                $have = @($required[$a.ResourceAppId] | Where-Object { $_ })
+                $add = @($a.Roles | Where-Object { @($have | ForEach-Object { $_.id }) -notcontains $_.Id } | ForEach-Object { @{ id = $_.Id; type = 'Role' } })
+                $required[$a.ResourceAppId] = $have + $add
+            }
+            Invoke-AlignmentGraph -Uri "/v1.0/applications/$($app.id)" -Method PATCH -Body @{
+                requiredResourceAccess = @($required.Keys | ForEach-Object { @{ resourceAppId = $_; resourceAccess = @($required[$_]) } })
+            } | Out-Null
+
+            Write-Host 'Admin consent geven voor de nieuwe rechten...'
+            foreach ($m in $missing) {
+                Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$($sp.id)/appRoleAssignments" -Method POST -Body @{
+                    principalId = $sp.id
+                    resourceId  = $m.ResourceSpId
+                    appRoleId   = $m.Id
+                } | Out-Null
+            }
+            if ($needsReader) {
+                Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleAssignments' -Method POST -Body @{
+                    principalId      = $sp.id
+                    roleDefinitionId = $script:GlobalReaderRoleId
+                    directoryScopeId = '/'
+                } | Out-Null
+            }
+        }
+        else {
+            Write-Host 'De app heeft al alle rechten.' -ForegroundColor Green
+        }
+
+        $Config.ActionsEnabled = $actions
+        $Config.ExchangeEnabled = [bool] $exchange
+        Save-AlignmentTenantConfig -Config $Config
+        # Hieronder wordt opnieuw verbonden, met controle op de rechten.
+        $reconnect = $false
+    }
+    finally {
+        Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+        if ($reconnect) {
+            # Geannuleerd of mislukt: terug naar de verbinding van daarvoor.
+            try { Connect-AlignmentTenant -TenantId $Config.TenantId -Quiet }
+            catch { Write-Host "Opnieuw verbinden lukte niet: $($_.Exception.Message)" -ForegroundColor Yellow }
+        }
+    }
+
+    if ([datetime] $Config.CertificateNotAfter -le (Get-Date)) {
+        Write-Host 'De rechten zijn in orde, maar het certificaat is verlopen. Verleng het met optie 2.' -ForegroundColor Yellow
+        return
+    }
+    if (-not (Wait-AlignmentAppPermission -TenantId $Config.TenantId -Permission $permissions -Done 'bijgewerkt')) { return }
+    Write-Host "Klaar: verbonden met $($Config.DefaultDomain), acties $(if ($actions) { 'aan' } else { 'uit' })." -ForegroundColor Green
 }
 
 function Undo-AlignmentAppCreation {

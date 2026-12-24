@@ -12,7 +12,7 @@ function Get-AlignmentBackupPath {
 
 function Assert-AlignmentActionsEnabled {
     if (-not $script:Session.Config.ActionsEnabled) {
-        throw 'Deze app mag alleen lezen. Verwijder de app (optie 4) en maak hem opnieuw aan met optie 1; beantwoord "Ook acties toestaan?" met j.'
+        throw 'Deze app mag alleen lezen. Werk de rechten bij met optie 6 en beantwoord "Ook acties toestaan?" met j.'
     }
 }
 
@@ -23,7 +23,7 @@ function Assert-AlignmentActionPermission {
 
     Assert-AlignmentActionsEnabled
     if (@((Get-MgContext).Scopes) -notcontains $Permission) {
-        throw "Deze app mist het recht $Permission. Verwijder de app (optie 4) en maak hem opnieuw aan met optie 1, met acties toegestaan."
+        throw "Deze app mist het recht $Permission. Werk de rechten bij met optie 6."
     }
 }
 

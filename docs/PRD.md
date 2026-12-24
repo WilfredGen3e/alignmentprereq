@@ -66,7 +66,7 @@ De module maakt per klanttenant een tijdelijke app-registratie aan, draait de ch
 **Applicatierechten**
 
 - Lezen (Graph): `Policy.Read.All`, `Directory.Read.All`, `AuditLog.Read.All`, `UserAuthenticationMethod.Read.All`, `Reports.Read.All`, `RoleManagement.Read.Directory`.
-- Schrijven (Graph): `Policy.ReadWrite.ConditionalAccess` (optie 20) `User.EnableDisableAccount.All` met `User.Read.All` (opties 21 en 22) en `User.DeleteRestore.All` (optie 22). Alleen toekennen als de engineer bij aanmaken kiest voor de actiemodus (`-EnableActions`).
+- Schrijven (Graph): `Policy.ReadWrite.ConditionalAccess` (optie 20) `User.EnableDisableAccount.All` met `User.Read.All` (opties 21 en 22) en `User.DeleteRestore.All` (optie 22). Alleen toekennen als de engineer bij aanmaken (optie 1) of bijwerken (optie 6) kiest voor de actiemodus (`-EnableActions`).
 - Exchange Online: `Exchange.ManageAsApp` plus de Entra-rol Global Reader op de service principal.
 
 **Rechten van de klantadmin bij aanmaken**
@@ -98,6 +98,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 | `install.sh` | Module installeren vanuit GitHub | `--version`, `--branch` |
 | `Update-AlignmentReadiness` | Nieuwste versie uit de repository installeren | `-Version`, `-Prerelease`, `-KeepOld` |
 | `New-AlignmentApp` | App-registratie en certificaat in klanttenant aanmaken | `-TenantId`, `-CertificateValidityHours` (standaard 24), `-EnableActions` |
+| `Update-AlignmentAppPermission` | Ontbrekende rechten toevoegen aan een bestaande app (na een module-update of om acties aan te zetten); app en certificaat blijven gelijk | `-Config`, `-EnableActions` |
 | `Update-AlignmentAppCertificate` | Certificaat verlengen met nog eens 24 uur, zonder opnieuw aan te melden | `-TenantId`, `-ValidityHours` |
 | `Get-AlignmentApp` | Status tonen en achtergebleven apps vinden | `-TenantId` |
 | `Remove-AlignmentApp` | Alle aangemaakte objecten opruimen | `-TenantId`, `-WhatIf` |
@@ -165,6 +166,7 @@ AlignmentReadiness 0.3.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 1
     3. Status app en verbinding
     4. App-registratie verwijderen (aanmelden als klantadmin)
     5. Verbinden met een opgeslagen tenant
+    6. Rechten van bestaande app bijwerken (aanmelden als klantadmin)
 
  Uitlezen
    10. MFA: registratiecampagne (status en wie is uitgesloten)
@@ -200,7 +202,7 @@ Keuze:
 
 - Na elke optie keert het menu terug; filters (periode, user) worden gevraagd met een standaardwaarde, bijv. 7 dagen.
 - Alles loopt via het menu; je hoeft geen losse cmdlets te kennen. Nieuwe opties zijn een bestand in `Options/` en verschijnen vanzelf in het menu.
-- Optie 1 en 4 vragen om een delegated login als klantadmin (optie 2 alleen als verlengen zonder login niet lukt); alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
+- Optie 1, 4 en 6 vragen om een delegated login als klantadmin (optie 2 alleen als verlengen zonder login niet lukt); alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
 - Nummering per groep (1–9 toegang, 10–19 uitlezen, 20+ acties) laat ruimte voor uitbreiding zonder hernummeren.
 
 **Acties: selecteren en bevestigen**
