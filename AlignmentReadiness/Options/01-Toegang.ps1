@@ -2,7 +2,7 @@
 
 Register-AlignmentMenuOption -Number 1 -Group Toegang -Label 'App-registratie aanmaken (eenmalig aanmelden als klantadmin)' -Action {
     $tenant = Read-Host 'Tenant (domein of tenant-ID; Enter = kiezen bij het aanmelden)'
-    $actions = Read-AlignmentConfirmation -Prompt 'Ook acties toestaan (schrijfrecht op Conditional Access, bijv. voor optie 20)?' -Default $false
+    $actions = Read-AlignmentConfirmation -Prompt 'Ook acties toestaan (CA-policies verwijderen, accounts uitschakelen of verwijderen; opties 20-22)?' -Default $false
     $params = @{ EnableActions = $actions }
     if ($tenant) { $params.TenantId = $tenant.Trim() }
     New-AlignmentApp @params

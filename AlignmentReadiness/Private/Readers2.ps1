@@ -110,7 +110,9 @@ function Select-AlignmentBreakGlassCandidate {
         [object[]] $Policy = @(),
         [hashtable] $ExclusionMap = @{},
         [hashtable] $UserById = @{},
-        [string[]] $GlobalAdminId = @()
+        [string[]] $GlobalAdminId = @(),
+        # Alleen eligible via PIM: rol moet eerst geactiveerd worden.
+        [string[]] $EligibleGlobalAdminId = @()
     )
 
     $total = @($Policy).Count
@@ -127,7 +129,7 @@ function Select-AlignmentBreakGlassCandidate {
         [pscustomobject]@{
             Account            = $user.userPrincipalName
             Naam               = $user.displayName
-            GlobalAdmin        = if ($GlobalAdminId -contains $id) { 'ja' } else { 'NEE' }
+            GlobalAdmin        = if ($GlobalAdminId -contains $id) { 'ja' } elseif ($EligibleGlobalAdminId -contains $id) { 'eligible (PIM)' } else { 'NEE' }
             Uitgesloten        = "$($excluded.Count) van $total"
             NietUitgeslotenIn  = if ($notExcluded.Count -eq 0) { '-' } elseif ($notExcluded.Count -le 3) { $notExcluded -join ', ' } else { "$(($notExcluded | Select-Object -First 3) -join ', ') en $($notExcluded.Count - 3) meer" }
             Bron               = if ($user.onPremisesSyncEnabled) { 'lokale AD' } else { 'cloud' }
@@ -135,6 +137,28 @@ function Select-AlignmentBreakGlassCandidate {
             LaatsteInteractief = if ($activity -and $activity.lastSignInDateTime) { Format-AlignmentDate $activity.lastSignInDateTime } else { 'nooit' }
         }
     }
+}
+
+function Get-AlignmentGlobalAdminId {
+    <#
+    .SYNOPSIS
+        Gebruikers-ID's met Global Administrator, direct of als lid van een groep met die rol.
+    .PARAMETER Eligible
+        Geef de PIM-eligible toewijzingen in plaats van de actieve.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([switch] $Eligible)
+
+    $source = if ($Eligible) { 'roleEligibilitySchedules' } else { 'roleAssignments' }
+    $items = @(Invoke-AlignmentGraph -Uri "/v1.0/roleManagement/directory/$source`?`$filter=roleDefinitionId eq '$script:GlobalAdminRoleId'&`$expand=principal" -All)
+    $ids = foreach ($item in $items) {
+        if ("$($item.principal.'@odata.type')" -eq '#microsoft.graph.group') {
+            Invoke-AlignmentGraph -Uri "/v1.0/groups/$($item.principalId)/transitiveMembers/microsoft.graph.user?`$select=id&`$top=999" -All | ForEach-Object { [string] $_.id }
+        }
+        else { [string] $item.principalId }
+    }
+    @($ids | Sort-Object -Unique)
 }
 
 function Get-AlignmentBreakGlass {
@@ -145,8 +169,9 @@ function Get-AlignmentBreakGlass {
             Where-Object { $_.state -ne 'disabled' -and -not (Test-AlignmentMicrosoftManagedPolicy $_) })
     $map = Get-AlignmentCAExclusionMap -Policy $policies
 
-    $gaIds = @(Invoke-AlignmentGraph -Uri "/v1.0/roleManagement/directory/roleAssignments?`$filter=roleDefinitionId eq '$script:GlobalAdminRoleId'&`$select=principalId" -All |
-            ForEach-Object { [string] $_.principalId })
+    $gaIds = @(Get-AlignmentGlobalAdminId)
+    $eligibleIds = @()
+    try { $eligibleIds = @(Get-AlignmentGlobalAdminId -Eligible) } catch { Write-Host 'Eligible (PIM) toewijzingen niet uit te lezen; alleen actieve rollen tellen mee.' -ForegroundColor DarkGray }
 
     # Gebruikers om te beoordelen: alle uitgeslotenen plus accounts met een break-glass-achtige naam.
     $select = 'id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled,signInActivity'
@@ -160,7 +185,7 @@ function Get-AlignmentBreakGlass {
         }
     }
 
-    $rows = @(Select-AlignmentBreakGlassCandidate -Policy $policies -ExclusionMap $map -UserById $userById -GlobalAdminId $gaIds | Sort-Object Account)
+    $rows = @(Select-AlignmentBreakGlassCandidate -Policy $policies -ExclusionMap $map -UserById $userById -GlobalAdminId $gaIds -EligibleGlobalAdminId $eligibleIds | Sort-Object Account)
     Write-Host ''
     Write-Host "Actieve en report-only CA-policies (zonder Microsoft-managed): $($policies.Count)" -ForegroundColor Cyan
     Write-AlignmentSection -Title 'Mogelijke break-glass accounts' -Rows $rows -Empty 'Geen break-glass account gevonden (geen passende naam en niemand breed uitgesloten).'
@@ -169,9 +194,9 @@ function Get-AlignmentBreakGlass {
         Write-Host '  Zonder break-glass account kan een fout in CA iedereen buitensluiten. Maak er minstens een aan voordat je CA-policies aanzet.' -ForegroundColor Red
         return
     }
-    $issues = @($rows | Where-Object { $_.NietUitgeslotenIn -ne '-' -or $_.GlobalAdmin -eq 'NEE' -or $_.Bron -eq 'lokale AD' })
+    $issues = @($rows | Where-Object { $_.NietUitgeslotenIn -ne '-' -or $_.GlobalAdmin -ne 'ja' -or $_.Bron -eq 'lokale AD' })
     if ($issues.Count -gt 0) {
-        Write-Host '  Let op: een break-glass account hoort cloud-only en Global Admin te zijn, en uitgesloten in alle CA-policies.' -ForegroundColor Yellow
+        Write-Host '  Let op: een break-glass account hoort cloud-only en permanent (niet eligible) Global Admin te zijn, en uitgesloten in alle CA-policies.' -ForegroundColor Yellow
     }
     else {
         Write-Host '  Break-glass account(s) zijn in alle policies uitgesloten.' -ForegroundColor Green
@@ -240,12 +265,13 @@ function Get-AlignmentUserWithoutMfa {
 
 function Get-AlignmentMfaSignInUserId {
     # Gebruikers-ID's met minstens een geslaagde interactieve aanmelding waarbij MFA is gevraagd.
+    # authenticationRequirement staat alleen in de beta-API; die geeft standaard alleen interactieve aanmeldingen.
     [CmdletBinding()]
     [OutputType([System.Collections.Generic.HashSet[string]])]
     param([Parameter(Mandatory)] [int] $Days)
 
     $since = [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $base = "/v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since and status/errorCode eq 0"
+    $base = "/beta/auditLogs/signIns?`$filter=createdDateTime ge $since and status/errorCode eq 0"
     $set = [System.Collections.Generic.HashSet[string]]::new()
 
     try {

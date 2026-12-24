@@ -4,7 +4,7 @@ $script:GraphAppId = '00000003-0000-0000-c000-000000000000'
 $script:ExchangeAppId = '00000002-0000-0ff1-ce00-000000000000'
 $script:GlobalReaderRoleId = 'f2ef992c-3afb-46b9-b7cf-a126ee74c451'
 
-# Read-only applicatierechten; Policy.ReadWrite.ConditionalAccess alleen met acties.
+# Read-only applicatierechten; de schrijfrechten hieronder alleen met acties.
 $script:GraphReadPermissions = @(
     'Policy.Read.All'
     'Directory.Read.All'
@@ -13,7 +13,12 @@ $script:GraphReadPermissions = @(
     'Reports.Read.All'
     'RoleManagement.Read.Directory'
 )
-$script:GraphActionPermissions = @('Policy.ReadWrite.ConditionalAccess')
+$script:GraphActionPermissions = @(
+    'Policy.ReadWrite.ConditionalAccess'   # optie 20
+    'User.EnableDisableAccount.All'        # opties 21 en 22
+    'User.Read.All'                        # hoort bij EnableDisableAccount
+    'User.DeleteRestore.All'               # optie 22
+)
 $script:ExchangePermissions = @('Exchange.ManageAsApp')
 
 $script:SetupScopes = @(
@@ -72,6 +77,8 @@ function New-AlignmentApp {
 
     $ctx = Connect-AlignmentDelegated -TenantId $TenantId -Scopes $script:SetupScopes -Reason 'app-registratie aanmaken (optie 1)'
     $cert = $null
+    $app = $null
+    $saved = $false
     try {
         $org = @(Invoke-AlignmentGraph -Uri '/v1.0/organization?$select=id,displayName,verifiedDomains' -All)[0]
         $initialDomain = ($org.verifiedDomains | Where-Object { $_.isInitial } | Select-Object -First 1).name
@@ -155,10 +162,13 @@ function New-AlignmentApp {
             CreatedUtc            = [datetime]::UtcNow.ToString('o')
         }
         Save-AlignmentTenantConfig -Config $config
+        $saved = $true
     }
     catch {
-        if ($cert -and -not (Get-Variable -Name config -ErrorAction SilentlyContinue)) {
-            Remove-AlignmentCertificate -Thumbprint $cert.Thumbprint -Confirm:$false
+        # Halverwege mislukt: niets achterlaten in de tenant of op deze computer.
+        if (-not $saved) {
+            if ($app) { Undo-AlignmentAppCreation -App $app }
+            if ($cert) { Remove-AlignmentCertificate -Thumbprint $cert.Thumbprint -Confirm:$false }
         }
         throw
     }
@@ -192,6 +202,26 @@ function New-AlignmentApp {
 
     $actions = if ($config.ActionsEnabled) { 'aan' } else { 'uit' }
     Write-Host "Klaar: verbonden met $defaultDomain. Certificaat geldig tot $(([datetime] $config.CertificateNotAfter).ToString('dd-MM HH:mm')), acties $actions." -ForegroundColor Green
+}
+
+function Undo-AlignmentAppCreation {
+    # Ruimt een half aangemaakte app op. Een net aangemaakte app is soms nog niet overal zichtbaar; daarom een paar pogingen.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [object] $App)
+
+    Write-Host 'Aanmaken is niet gelukt; de app weer verwijderen...' -ForegroundColor Yellow
+    foreach ($attempt in 1..3) {
+        try {
+            Remove-AlignmentAppObject -AppObjectId $App.id -Confirm:$false
+            return
+        }
+        catch {
+            $reason = $_.Exception.Message
+            if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
+        }
+    }
+    Write-Host "Let op: app $($App.displayName) (AppId $($App.appId)) staat nog in de tenant: $reason" -ForegroundColor Red
+    Write-Host 'Verwijder hem in Entra, of kies optie 1 opnieuw; die biedt aan oude apps op te ruimen.' -ForegroundColor Red
 }
 
 function Remove-AlignmentAppObject {

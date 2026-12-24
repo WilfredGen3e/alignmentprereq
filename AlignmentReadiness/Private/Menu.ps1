@@ -122,10 +122,19 @@ function Read-AlignmentConfirmation {
     $answer.Trim().ToLowerInvariant() -in @('j', 'ja', 'y', 'yes')
 }
 
+function Test-AlignmentSelectAll {
+    # Kiest de invoer alle items?
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowEmptyString()] [string] $Text)
+
+    $Text.Trim() -in @('a', 'alle', 'alles', 'all', '*')
+}
+
 function ConvertFrom-AlignmentSelection {
     <#
     .SYNOPSIS
-        Zet invoer als '2', '2,5', '1-3' of 'alle' om naar indexen (1-based). Ongeldige invoer: lege lijst.
+        Zet invoer als '2', '1,3 en 5', '1-3' of 'alle' (of 'a') om naar indexen (1-based). Ongeldige invoer: lege lijst.
     #>
     [CmdletBinding()]
     [OutputType([int[]])]
@@ -136,10 +145,10 @@ function ConvertFrom-AlignmentSelection {
 
     $text = "$Text".Trim().ToLowerInvariant()
     if (-not $text) { return @() }
-    if ($text -in @('alle', 'all', '*')) { return 1..$Count }
+    if (Test-AlignmentSelectAll $text) { return 1..$Count }
 
     $result = [System.Collections.Generic.List[int]]::new()
-    foreach ($part in $text -split '[,;\s]+' | Where-Object { $_ }) {
+    foreach ($part in $text -split '[,;\s]+' | Where-Object { $_ -and $_ -ne 'en' }) {
         if ($part -match '^(\d+)-(\d+)$') {
             $from = [int] $Matches[1]; $to = [int] $Matches[2]
             if ($from -gt $to) { return @() }
@@ -159,7 +168,7 @@ function ConvertFrom-AlignmentSelection {
 function Select-AlignmentItem {
     <#
     .SYNOPSIS
-        Toont items genummerd en laat de gebruiker kiezen. Met -Multiple: '2,5', '1-3' of 'alle'.
+        Toont items genummerd en laat de gebruiker kiezen. Met -Multiple: '2,5', '1-3' of 'a' voor alles.
         Geeft de gekozen items terug, of niets bij Enter.
     #>
     [CmdletBinding()]
@@ -167,7 +176,9 @@ function Select-AlignmentItem {
         [Parameter(Mandatory)] [object[]] $Items,
         [Parameter(Mandatory)] [string[]] $Columns,
         [string] $Title = 'Kies',
-        [switch] $Multiple
+        [switch] $Multiple,
+        # Geen extra vraag bij 'alles'; alleen gebruiken als de aanroeper zelf nog om bevestiging vraagt.
+        [switch] $NoConfirmAll
     )
 
     Write-Host ''
@@ -179,7 +190,7 @@ function Select-AlignmentItem {
     }
     Write-Host ''
 
-    $hint = if ($Multiple) { "nummers (bijv. 2,5 of 1-3 of alle), Enter = annuleren" } else { "nummer, Enter = annuleren" }
+    $hint = if ($Multiple) { "nummers (bijv. 1,3,5-8), a = alles, Enter = annuleren" } else { "nummer, Enter = annuleren" }
     while ($true) {
         $answer = Read-Host "$Title ($hint)"
         if ([string]::IsNullOrWhiteSpace($answer)) { return }
@@ -189,7 +200,7 @@ function Select-AlignmentItem {
             Write-Host 'Ongeldige keuze, probeer opnieuw.' -ForegroundColor Yellow
             continue
         }
-        if ($Multiple -and $answer.Trim().ToLowerInvariant() -in @('alle', 'all', '*') -and $Items.Count -gt 1) {
+        if ($Multiple -and -not $NoConfirmAll -and (Test-AlignmentSelectAll $answer) -and $Items.Count -gt 1) {
             if (-not (Read-AlignmentConfirmation -Prompt "Weet je zeker dat je alle $($Items.Count) items wilt kiezen?" -Default $false)) { continue }
         }
         return $indexes | ForEach-Object { $Items[$_ - 1] }

@@ -104,3 +104,35 @@ Describe 'Opties 30-33' {
         }
     }
 }
+
+Describe 'Get-AlignmentGlobalAdminId' {
+    It 'vouwt groepen uit en onderscheidt actief en eligible' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph {
+                switch -Regex ($Uri) {
+                    'roleAssignments' {
+                        @{ principalId = 'u1'; principal = @{ '@odata.type' = '#microsoft.graph.user' } }
+                        @{ principalId = 'g1'; principal = @{ '@odata.type' = '#microsoft.graph.group' } }
+                    }
+                    'roleEligibilitySchedules' { @{ principalId = 'u3'; principal = @{ '@odata.type' = '#microsoft.graph.user' } } }
+                    'groups/g1/transitiveMembers' { @{ id = 'u2' }; @{ id = 'u1' } }
+                }
+            }
+            Get-AlignmentGlobalAdminId | Should -Be @('u1', 'u2')
+            Get-AlignmentGlobalAdminId -Eligible | Should -Be @('u3')
+
+            $row = Select-AlignmentBreakGlassCandidate -UserById @{ 'u3' = @{ userPrincipalName = 'breakglass@x.nl' } } -EligibleGlobalAdminId 'u3'
+            $row.GlobalAdmin | Should -Be 'eligible (PIM)'
+        }
+    }
+}
+
+Describe 'Get-AlignmentMfaSignInUserId' {
+    It 'gebruikt de beta-API, want authenticationRequirement bestaat niet in v1.0' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph { @{ userId = 'a' } }
+            (Get-AlignmentMfaSignInUserId -Days 30).Contains('a') | Should -BeTrue
+            Should -Invoke Invoke-AlignmentGraph -Times 1 -Exactly -ParameterFilter { $Uri -like '/beta/auditLogs/signIns*' }
+        }
+    }
+}

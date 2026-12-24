@@ -14,6 +14,9 @@ Describe 'ConvertFrom-AlignmentSelection' {
         @{ Text = '1-3'; Count = 5; Expected = '1,2,3' }
         @{ Text = '1-2, 4'; Count = 5; Expected = '1,2,4' }
         @{ Text = 'alle'; Count = 3; Expected = '1,2,3' }
+        @{ Text = 'a'; Count = 3; Expected = '1,2,3' }
+        @{ Text = '1,3,5,6,7 en 8'; Count = 9; Expected = '1,3,5,6,7,8' }
+        @{ Text = 'en'; Count = 5; Expected = '' }
         @{ Text = '6'; Count = 5; Expected = '' }
         @{ Text = '0'; Count = 5; Expected = '' }
         @{ Text = 'x'; Count = 5; Expected = '' }
@@ -114,7 +117,7 @@ Describe 'New-AlignmentApp' {
             Mock Disconnect-MgGraph { }
             Mock Connect-AlignmentTenant { }
             if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { function global:Get-MgContext { } }
-            Mock Get-MgContext { [pscustomobject]@{ AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'Reports.Read.All', 'RoleManagement.Read.Directory', 'Policy.ReadWrite.ConditionalAccess') } }
+            Mock Get-MgContext { [pscustomobject]@{ AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'Reports.Read.All', 'RoleManagement.Read.Directory', 'Policy.ReadWrite.ConditionalAccess', 'User.EnableDisableAccount.All', 'User.Read.All', 'User.DeleteRestore.All') } }
             Mock Save-AlignmentTenantConfig { }
             Mock New-AlignmentCertificate { $script:FakeCert }
             Mock Write-Host { }
@@ -128,7 +131,7 @@ Describe 'New-AlignmentApp' {
                     "applications\?\`$filter" { }
                     "appId='00000003" {
                         @{ id = 'graph-sp'; displayName = 'Microsoft Graph'; appRoles = @(
-                                foreach ($n in 'Policy.Read.All', 'Directory.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'Reports.Read.All', 'RoleManagement.Read.Directory', 'Policy.ReadWrite.ConditionalAccess') {
+                                foreach ($n in 'Policy.Read.All', 'Directory.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'Reports.Read.All', 'RoleManagement.Read.Directory', 'Policy.ReadWrite.ConditionalAccess', 'User.EnableDisableAccount.All', 'User.Read.All', 'User.DeleteRestore.All') {
                                     @{ id = "role-$n"; value = $n; allowedMemberTypes = @('Application') }
                                 }) }
                     }
@@ -174,6 +177,32 @@ Describe 'New-AlignmentApp' {
             $app = ($script:Posted | Where-Object Uri -EQ '/v1.0/applications').Body
             $graphRoles = ($app.requiredResourceAccess | Where-Object { $_.resourceAppId -eq '00000003-0000-0000-c000-000000000000' }).resourceAccess.id
             $graphRoles | Should -Contain 'role-Policy.ReadWrite.ConditionalAccess'
+            $graphRoles | Should -Contain 'role-User.EnableDisableAccount.All'
+        }
+    }
+
+    It 'ruimt app en certificaat op als een stap na het aanmaken mislukt' {
+        InModuleScope AlignmentReadiness {
+            Mock Save-AlignmentTenantConfig { throw 'schijf vol' }
+            Mock Remove-AlignmentAppObject { }
+            Mock Remove-AlignmentCertificate { }
+
+            { New-AlignmentApp -TenantId 'contoso.nl' -Confirm:$false } | Should -Throw '*schijf vol*'
+            Should -Invoke Remove-AlignmentAppObject -Times 1 -Exactly -ParameterFilter { $AppObjectId -eq 'app-obj' }
+            Should -Invoke Remove-AlignmentCertificate -Times 1 -Exactly
+        }
+    }
+
+    It 'meldt de oorspronkelijke fout, ook als opruimen niet lukt' {
+        InModuleScope AlignmentReadiness {
+            Mock Save-AlignmentTenantConfig { throw 'schijf vol' }
+            Mock Remove-AlignmentAppObject { throw 'geen rechten' }
+            Mock Remove-AlignmentCertificate { }
+            Mock Start-Sleep { }
+
+            { New-AlignmentApp -TenantId 'contoso.nl' -Confirm:$false } | Should -Throw '*schijf vol*'
+            Should -Invoke Remove-AlignmentAppObject -Times 3 -Exactly
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*staat nog in de tenant*' }
         }
     }
 }

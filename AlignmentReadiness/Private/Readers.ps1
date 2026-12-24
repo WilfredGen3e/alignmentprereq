@@ -313,6 +313,29 @@ function Get-AlignmentDomainStatus {
 
 # ---- 17. Shared mailboxen ----------------------------------------------------
 
+function Get-AlignmentSharedMailboxData {
+    # Shared mailboxen met hun Entra-accounts. SignInKnown is $false als de tenant geen aanmeldgegevens geeft.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    $shared = @(Get-EXOMailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited -Properties ExternalDirectoryObjectId, RecipientTypeDetails -ErrorAction Stop)
+    $byId = @{}
+    $signInKnown = $true
+    if ($shared.Count -gt 0) {
+        $select = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses,createdDateTime,onPremisesSyncEnabled'
+        try {
+            $users = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$select=$select,signInActivity&`$top=999" -All)
+        }
+        catch {
+            $signInKnown = $false
+            $users = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$select=$select&`$top=999" -All)
+        }
+        foreach ($u in $users) { $byId[[string] $u.id] = $u }
+    }
+    [pscustomobject]@{ Mailbox = $shared; UserById = $byId; SignInKnown = $signInKnown }
+}
+
 function Get-AlignmentSharedMailboxSignIn {
     <#
     .SYNOPSIS
@@ -323,27 +346,18 @@ function Get-AlignmentSharedMailboxSignIn {
 
     Assert-AlignmentExchange
 
-    $shared = @(Get-EXOMailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited -Properties ExternalDirectoryObjectId, RecipientTypeDetails -ErrorAction Stop)
+    $data = Get-AlignmentSharedMailboxData
+    $shared = $data.Mailbox
     if ($shared.Count -eq 0) {
         Write-Host 'Geen shared mailboxen in deze tenant.'
         return
     }
-
-    $select = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses'
-    $signInKnown = $true
-    try {
-        $users = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$select=$select,signInActivity&`$top=999" -All)
-    }
-    catch {
+    $signInKnown = $data.SignInKnown
+    if (-not $signInKnown) {
         Write-Host 'Aanmeldgegevens niet beschikbaar (vereist Entra ID P1); alleen accountstatus wordt getoond.' -ForegroundColor Yellow
-        $signInKnown = $false
-        $users = @(Invoke-AlignmentGraph -Uri "/v1.0/users?`$select=$select&`$top=999" -All)
     }
 
-    $byId = @{}
-    foreach ($u in $users) { $byId[$u.id] = $u }
-
-    $rows = Select-AlignmentSharedMailboxFinding -Mailbox $shared -UserById $byId -Days $Days -SignInKnown:$signInKnown
+    $rows = Select-AlignmentSharedMailboxFinding -Mailbox $shared -UserById $data.UserById -Days $Days -SignInKnown:$signInKnown
     $title = if ($signInKnown) { "Shared mailboxen met account aan, laatste $Days dagen niet of nooit aangemeld" } else { 'Shared mailboxen met account aan' }
     $rows = @($rows)
     Write-AlignmentSection -Title $title -Rows $rows -Empty 'Geen shared mailboxen die hieraan voldoen.'
@@ -387,6 +401,31 @@ function Select-AlignmentSharedMailboxFinding {
             LaatsteInteractief     = if ($interactive) { Format-AlignmentDate $interactive } elseif ($SignInKnown) { 'nooit' } else { 'onbekend' }
             LaatsteNietInteractief = if ($nonInteractive) { Format-AlignmentDate $nonInteractive } elseif ($SignInKnown) { 'nooit' } else { 'onbekend' }
             Licentie               = if (@($user.assignedLicenses).Count -gt 0) { 'ja' } else { 'nee' }
+        }
+    }
+}
+
+function Select-AlignmentUnusedSharedMailbox {
+    # Shared mailboxen waarvan het account aan staat en waarop nooit is aangemeld (ook geen mislukte poging).
+    [CmdletBinding()]
+    param(
+        [object[]] $Mailbox = @(),
+        [hashtable] $UserById = @{}
+    )
+
+    foreach ($mb in $Mailbox) {
+        $user = $UserById[[string] $mb.ExternalDirectoryObjectId]
+        if (-not $user -or -not $user.accountEnabled) { continue }
+        $a = $user.signInActivity
+        if ($a -and ($a.lastSignInDateTime -or $a.lastNonInteractiveSignInDateTime -or $a.lastSuccessfulSignInDateTime)) { continue }
+
+        [pscustomobject]@{
+            Naam       = $mb.DisplayName
+            UPN        = $user.userPrincipalName
+            Licentie   = if (@($user.assignedLicenses).Count -gt 0) { 'licentie' } else { 'geen licentie' }
+            Aangemaakt = Format-AlignmentDate $user.createdDateTime
+            LokaleAD   = [bool] $user.onPremisesSyncEnabled
+            Id         = [string] $user.id
         }
     }
 }
@@ -651,6 +690,47 @@ function Get-AlignmentInactiveGuest {
     }
 }
 
+function Select-AlignmentGuestCleanup {
+    <#
+    .SYNOPSIS
+        Gasten die interessant zijn om op te ruimen, met de reden. Mislukte aanmeldpogingen tellen als gebruik.
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]] $Guest = @(),
+        [datetime] $Now = (Get-Date)
+    )
+
+    foreach ($g in $Guest) {
+        # Gesynchroniseerde accounts zijn alleen in de lokale AD te beheren; zonder aanmaakdatum is niets te beoordelen.
+        if (-not $g.createdDateTime -or $g.onPremisesSyncEnabled) { continue }
+        $a = $g.signInActivity
+        $last = @(if ($a) { $a.lastSignInDateTime; $a.lastNonInteractiveSignInDateTime; $a.lastSuccessfulSignInDateTime }) |
+            Where-Object { $_ } | ForEach-Object { [datetime] $_ } | Sort-Object -Descending | Select-Object -First 1
+        $age = ($Now - [datetime] $g.createdDateTime).TotalDays
+        $idle = if ($last) { ($Now - $last).TotalDays } else { $age }
+
+        $order, $reason = if (-not $last -and "$($g.externalUserState)" -eq 'PendingAcceptance' -and $age -gt 90) { 1, 'uitnodiging > 90 dagen niet geaccepteerd' }
+        elseif (-not $last -and $age -gt 365) { 2, 'nooit aangemeld, > 1 jaar oud' }
+        elseif (-not $g.accountEnabled -and $idle -gt 180) { 3, 'al uitgeschakeld, > 180 dagen niet gebruikt' }
+        elseif ($last -and $idle -gt 365) { 4, 'laatst aangemeld > 1 jaar geleden' }
+        else { continue }
+
+        [pscustomobject]@{
+            Volgorde   = $order
+            Reden      = $reason
+            Naam       = $g.displayName
+            Mail       = if ($g.mail) { $g.mail } else { $g.userPrincipalName }
+            Aangemaakt = ([datetime] $g.createdDateTime).ToLocalTime().ToString('dd-MM-yyyy')
+            Laatste    = if ($last) { $last.ToLocalTime().ToString('dd-MM-yyyy') } else { 'nooit' }
+            Groepen    = ''
+            AccountAan = [bool] $g.accountEnabled
+            Lidmaatschappen = @()
+            Id         = [string] $g.id
+        }
+    }
+}
+
 # ---- 14. Admins met licenties -------------------------------------------------
 
 function Select-AlignmentAdmin {
@@ -690,6 +770,17 @@ function Select-AlignmentAdmin {
         } | Sort-Object Gebruiker
 }
 
+function Select-AlignmentAdminAssignment {
+    # Roltoewijzingen zonder rollen met LAPS in de naam: die maken iemand niet tot beheerder voor dit overzicht.
+    [CmdletBinding()]
+    param(
+        [object[]] $Assignment = @(),
+        [hashtable] $RoleName = @{}
+    )
+
+    $Assignment | Where-Object { $RoleName[[string] $_.roleDefinitionId] -notlike '*LAPS*' }
+}
+
 function Get-AlignmentLicensedAdmin {
     [CmdletBinding()]
     param()
@@ -712,6 +803,11 @@ function Get-AlignmentLicensedAdmin {
     catch {
         $eligibleKnown = $false
     }
+
+    $all = $assignments
+    $assignments = @(Select-AlignmentAdminAssignment -Assignment $all -RoleName $roleName)
+    $principals = @($assignments | ForEach-Object { [string] $_.principalId })
+    $lapsOnly = @($all | ForEach-Object { [string] $_.principalId } | Sort-Object -Unique | Where-Object { $principals -notcontains $_ }).Count
 
     $skuName = @{}
     foreach ($s in Invoke-AlignmentGraph -Uri '/v1.0/subscribedSkus?$select=skuId,skuPartNumber' -All) {
@@ -742,6 +838,9 @@ function Get-AlignmentLicensedAdmin {
         Write-Host '  Een gesynchroniseerd admin-account is via de lokale AD over te nemen; gebruik bij voorkeur cloud-only admins.' -ForegroundColor Yellow
     }
     Write-Host "  Admins in totaal: $($admins.Count)." -ForegroundColor DarkGray
+    if ($lapsOnly -gt 0) {
+        Write-Host "  $lapsOnly account(s) of groep(en) met alleen een LAPS-rol niet meegenomen." -ForegroundColor DarkGray
+    }
     if (-not $eligibleKnown) {
         Write-Host '  Eligible (PIM) toewijzingen niet uit te lezen; alleen actieve rollen getoond.' -ForegroundColor DarkGray
     }

@@ -66,7 +66,7 @@ De module maakt per klanttenant een tijdelijke app-registratie aan, draait de ch
 **Applicatierechten**
 
 - Lezen (Graph): `Policy.Read.All`, `Directory.Read.All`, `AuditLog.Read.All`, `UserAuthenticationMethod.Read.All`, `Reports.Read.All`, `RoleManagement.Read.Directory`.
-- Schrijven (Graph): `Policy.ReadWrite.ConditionalAccess`, nodig voor het verwijderen van CA-policies. Alleen toekennen als de engineer bij aanmaken kiest voor de actiemodus (`-EnableActions`).
+- Schrijven (Graph): `Policy.ReadWrite.ConditionalAccess` (optie 20) `User.EnableDisableAccount.All` met `User.Read.All` (opties 21 en 22) en `User.DeleteRestore.All` (optie 22). Alleen toekennen als de engineer bij aanmaken kiest voor de actiemodus (`-EnableActions`).
 - Exchange Online: `Exchange.ManageAsApp` plus de Entra-rol Global Reader op de service principal.
 
 **Rechten van de klantadmin bij aanmaken**
@@ -80,7 +80,7 @@ Er komt geen IP-gebonden CA-policy, omdat CA voor workload identities een Worklo
 - Certificaat standaard 24 uur geldig; daarna werkt de app niet meer.
 - Verlengen gaat waar mogelijk zonder klantadmin; anders met een extra klantadmin-login.
 - Bij afsluiten vraagt het menu of de app verwijderd moet worden (standaard ja).
-- Schrijfrecht op CA alleen met `-EnableActions`.
+- Schrijfrechten (CA, accounts in- of uitschakelen en verwijderen) alleen met `-EnableActions`.
 - Privesleutel niet-exporteerbaar in de Windows-certificaatstore of in de macOS-Keychain; geen client secrets.
 
 **Licentie-afhankelijkheid checks**
@@ -183,6 +183,8 @@ AlignmentReadiness 0.3.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 1
 
  Acties
    20. Uitgeschakelde CA-policies verwijderen (zelf kiezen, met back-up)
+   21. Shared mailboxen: accounts uitschakelen waarop nooit is aangemeld (kiezen of alles)
+   22. Gastaccounts opruimen: nooit of lang niet gebruikt (kiezen of alles, verwijderen of uitschakelen)
 
  Module
    90. Module bijwerken
@@ -204,7 +206,7 @@ Keuze:
 **Acties: selecteren en bevestigen**
 
 1. De module toont de kandidaten genummerd, bijv. alle CA-policies met state `disabled`, met naam, laatst gewijzigd en ID.
-2. Je kiest nummers (`2,5` of `1-3`); `alle` vraagt een extra bevestiging.
+2. Je kiest nummers (`2,5` of `1-3`); `alle` vraagt bij verwijderen een extra bevestiging.
 3. De module toont wat er weggaat en vraagt `ja` om door te gaan.
 4. Vóór verwijderen wordt elke policy als JSON lokaal opgeslagen, zodat hij terug te zetten is.
 5. Report-only policies tellen niet als uitgeschakeld en worden niet als kandidaat getoond.
@@ -275,11 +277,13 @@ Stand bij v0.3.0: 14 van 16 checks en acties zijn gebouwd en 11 daarvan zijn bij
 
 | ID | Check of actie | Menu | Status |
 | --- | --- | --- | --- |
-| CA-001 | Admins met licentie, bron (cloud of lokale AD), laatste aanmeldingen | 14 | Getest |
+| CA-001 | Admins met licentie (rollen met LAPS in de naam tellen niet mee), bron (cloud of lokale AD), laatste aanmeldingen | 14 | Getest |
 | CA-002/003 | Legacy authenticatie: geslaagde aanmeldingen (interactief en niet-interactief) en SMTP AUTH | 18 | Getest |
 | CA-004 | Break-glass accounts aanwezig en uitgesloten in CA | 31 | Gebouwd, niet getest |
 | CA-005 | CA-policies en security defaults, zonder Microsoft-managed policies | 12 | Getest |
 | CA-ACT-01 | Uitgeschakelde CA-policies verwijderen (selectie, bevestiging, back-up) | 20 | Getest |
+| EXO-ACT-01 | Accounts van shared mailboxen uitschakelen waarop nooit is aangemeld (nummers of alles, een bevestiging, lijst op schijf) | 21 | Gebouwd, niet getest |
+| GST-ACT-01 | Gasten opruimen: uitnodiging > 90 dagen open, nooit aangemeld en > 1 jaar oud, > 1 jaar niet aangemeld, of al uitgeschakeld en > 180 dagen niet gebruikt | 22 | Gebouwd, niet getest |
 | MFA-001 | Gebruikers met alleen voice/SMS (Windows Hello telt niet) en status in methodenbeleid | 13 | Getest |
 | MFA-002 | Gebruikers zonder MFA-registratie | 32 | Gebouwd, niet getest |
 | MFA-003 | Registratiecampagne: status, instellingen en uitgesloten gebruikers | 10 | Getest |
@@ -310,7 +314,7 @@ Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg be
 | --- | --- |
 | Uitlezen read-only | Opties 10–19 gebruiken alleen Get-/List-calls; een Pester-test faalt als zo’n functie een Set-/New-/Remove-cmdlet of POST/PATCH/DELETE bevat |
 | Schrijfacties gecontroleerd | Alleen app-beheer en opties 20+ schrijven; altijd selectie, bevestiging, `-WhatIf`-ondersteuning en back-up vóór verwijderen |
-| Minimale rechten | Schrijfrecht op CA (`Policy.ReadWrite.ConditionalAccess`) alleen met `-EnableActions` |
+| Minimale rechten | Schrijfrechten (`Policy.ReadWrite.ConditionalAccess`, `User.EnableDisableAccount.All`, `User.DeleteRestore.All`) alleen met `-EnableActions` |
 | Platform | PowerShell 7.4+ op Windows (install.ps1), macOS en Linux (install.sh) |
 | Performance | Een menuoptie geeft binnen 30 seconden resultaat bij \~1.000 users; Graph-paging en server-side filters |
 | Throttling | Retry met backoff op 429/503 via één gedeelde helper |
@@ -336,7 +340,7 @@ Fase 1 t/m 5 zijn klaar en staan in release v0.2.0; fase 6 is de volgende.
 
 **Risico’s**
 
-- De app krijgt met `-EnableActions` schrijfrecht op Conditional Access. Wie de privesleutel steelt, kan binnen de geldigheid de tenant openzetten; daarom 24 uur geldigheid, een goed beschermde sleutel en direct verwijderen na gebruik.
+- De app krijgt met `-EnableActions` schrijfrecht op Conditional Access en mag accounts in- en uitschakelen en verwijderen. Wie de privesleutel steelt, kan binnen de geldigheid de tenant openzetten; daarom 24 uur geldigheid, een goed beschermde sleutel en direct verwijderen na gebruik.
 - Een app blijft achter als `Remove-AlignmentApp` niet draait. `Get-AlignmentApp`, het herkenningsmerk en een korte certificaatgeldigheid beperken de schade.
 - Consent en de Exchange-roltoewijzing kunnen enkele minuten nodig hebben voordat ze werken.
 - Klanten zonder Entra ID P1 leveren geen sign-in logs via Graph; de retentie van 30 dagen kan zelden gebruikte clients missen.
@@ -360,4 +364,3 @@ Fase 1 t/m 5 zijn klaar en staan in release v0.2.0; fase 6 is de volgende.
 - PIM: permanente vs eligible roltoewijzingen.
 - Guests: aantal guests met recente sign-ins, vóór guest-CA-policies.
 - Exchange: forwarding naar externe adressen, mailbox-auditing, DKIM/DMARC-status.
-- Actie bij EXO-005: aanmelden blokkeren (accountEnabled = false) voor geselecteerde shared mailboxen, met selectie en bevestiging zoals optie 20.

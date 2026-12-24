@@ -230,3 +230,38 @@ Describe 'Uitleesopties' {
         }
     }
 }
+
+Describe 'Select-AlignmentAdminAssignment' {
+    It 'laat LAPS-rollen weg, maar houdt andere rollen van dezelfde persoon' {
+        InModuleScope AlignmentReadiness {
+            $assign = @(
+                @{ principalId = 'u1'; roleDefinitionId = 'laps' }
+                @{ principalId = 'u2'; roleDefinitionId = 'laps' }
+                @{ principalId = 'u2'; roleDefinitionId = 'ga' }
+                @{ principalId = 'u3'; roleDefinitionId = 'onbekend' }
+            )
+            $rows = @(Select-AlignmentAdminAssignment -Assignment $assign -RoleName @{ 'laps' = 'Helpdesk Laps lezen'; 'ga' = 'Global Administrator' })
+            @($rows | ForEach-Object { "$($_.principalId)-$($_.roleDefinitionId)" }) | Should -Be @('u2-ga', 'u3-onbekend')
+        }
+    }
+}
+
+Describe 'Select-AlignmentGuestCleanup' {
+    It 'geeft de juiste reden en slaat recente gasten over' {
+        InModuleScope AlignmentReadiness {
+            $g = @(
+                @{ id = 'open'; accountEnabled = $true; externalUserState = 'PendingAcceptance'; createdDateTime = '2026-08-01T08:00:00Z' }
+                @{ id = 'open-nieuw'; accountEnabled = $true; externalUserState = 'PendingAcceptance'; createdDateTime = '2026-12-01T08:00:00Z' }
+                @{ id = 'nooit'; accountEnabled = $true; externalUserState = 'Accepted'; createdDateTime = '2025-06-01T08:00:00Z' }
+                @{ id = 'nooit-jong'; accountEnabled = $true; externalUserState = 'Accepted'; createdDateTime = '2026-06-01T08:00:00Z' }
+                @{ id = 'oud'; accountEnabled = $true; createdDateTime = '2022-01-01T08:00:00Z'; signInActivity = @{ lastSignInDateTime = '2024-01-01T08:00:00Z' } }
+                @{ id = 'stil-actief'; accountEnabled = $true; createdDateTime = '2022-01-01T08:00:00Z'; signInActivity = @{ lastSignInDateTime = '2024-01-01T08:00:00Z'; lastNonInteractiveSignInDateTime = '2026-12-01T08:00:00Z' } }
+                @{ id = 'uit'; accountEnabled = $false; createdDateTime = '2022-01-01T08:00:00Z'; signInActivity = @{ lastSignInDateTime = '2026-04-01T08:00:00Z' } }
+                @{ id = 'sync'; accountEnabled = $true; createdDateTime = '2022-01-01T08:00:00Z'; onPremisesSyncEnabled = $true }
+                @{ id = 'geen-datum'; accountEnabled = $true }
+            )
+            $rows = @(Select-AlignmentGuestCleanup -Guest $g -Now ([datetime] '2026-12-24T12:00:00'))
+            @($rows | ForEach-Object { "$($_.Id):$($_.Volgorde)" }) | Should -Be @('open:1', 'nooit:2', 'oud:4', 'uit:3')
+        }
+    }
+}
