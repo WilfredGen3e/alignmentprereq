@@ -1,6 +1,6 @@
 # PRD – Alignment Readiness Checks (PowerShell-module)
 
-18-12-2026
+18-12-2026, bijgewerkt 29-12-2026
 
 ## Context en probleemstelling
 
@@ -16,6 +16,15 @@ Voorbeelden uit de praktijk:
 
 Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt ze vooraf zichtbaar met een rapport per tenant: wat kan direct aan en wat moet eerst opgelost worden.
 
+## Positionering ten opzichte van Maester
+
+Vergeleken op 29-12-2026 met de broncode van Maester. Maester toetst of een instelling goed staat. Deze module laat zien wie of wat er last van heeft als je een instelling aanzet, en ruimt dat gericht op.
+
+- **Overlap:** anti-phishing (ORCA.228/229), allow lists (ORCA.109/118, MT.1043) en admins met licentie (CIS 1.1.1/1.1.4) zitten grotendeels ook in Maester. Onze checks blijven, omdat ze de betrokken accounts en het gebruik tonen.
+- **Niet gevonden in Maester:** registratiecampagne, inactieve gasten, gebruik van legacy authenticatie, gebruikers met alleen voice/SMS, geen recente MFA-aanmelding en alle opschoonacties.
+- **Uitgangspunt:** geen algemene instellingenchecks nabouwen; daarvoor kan Maester als brede nulmeting naast de module draaien. Er komt geen koppeling.
+- **Business Premium:** de app-checks MT.1077 t/m MT.1079 van Maester vragen Defender XDR met app governance en Defender for Identity. Onze app-check gebruikt alleen Graph en Entra ID P1.
+
 ## Doelen en non-goals
 
 **Doelen**
@@ -25,7 +34,8 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 3. Gerichte opschoonacties (eerst: uitgeschakelde CA-policies verwijderen) waarbij je zelf selecteert wat weg mag, nooit alles tegelijk.
 4. Toegang via een app-registratie die de module na één keer aanmelden als klantadmin zelf aanmaakt, beveiligt met een certificaat dat 24 uur geldig is (te verlengen) en weer verwijdert.
 5. Nieuwe checks en acties toevoegen is één bestand plus metadata; ze verschijnen automatisch in het menu.
-6. Installeren met één script (install.ps1 voor Windows, install.sh voor macOS/Linux) en updaten vanuit de GitHub-repository met één commando of menuoptie 90.
+6. Apps met te hoge rechten vinden, met de stappen om ze veilig te beperken of op te ruimen.
+7. Installeren met één script (install.ps1 voor Windows, install.sh voor macOS/Linux) en updaten vanuit de GitHub-repository met één commando of menuoptie 90.
 
 **Non-goals**
 
@@ -33,9 +43,12 @@ Nu worden dit soort zaken handmatig of na een incident ontdekt. De module maakt 
 - Geen vervanging van Inforcer: de module adviseert en ruimt gericht op, Inforcer alignt.
 - Geen dashboard of dataopslag in v1; output is de console (HTML en JSON later).
 - Geen koppelingen met andere tools in v1.
+- Geen algemene toets van instellingen tegen best practices; dat doen Maester en Inforcer.
 - Geen check op de baseline tenant zelf.
 
 ## Gebruikers en use cases
+
+Op dit moment is er één gebruiker: de beheerder van deze repository. De use cases hieronder beschrijven de situaties waarin de module gebruikt wordt.
 
 | Gebruiker | Use case | Verwachte output |
 | --- | --- | --- |
@@ -158,7 +171,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 `Start-AlignmentMenu` toont een genummerd menu; je kiest met een cijfer en krijgt het resultaat direct als tabel in de console.
 
 ```text
-AlignmentReadiness 0.3.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
+AlignmentReadiness 0.7.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
 
  Toegang
     1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
@@ -182,6 +195,8 @@ AlignmentReadiness 0.3.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 1
    30. Licenties: Entra ID P1/P2, Defender, Intune, Exchange
    31. Break-glass accounts: aanwezig en overal uitgesloten?
    32. Gebruikers zonder MFA-registratie
+   33. MFA: wie heeft zich lang niet interactief met MFA aangemeld?
+   34. Apps met hoge rechten: owners, credentials en laatste gebruik
 
  Acties
    20. Uitgeschakelde CA-policies verwijderen (zelf kiezen, met back-up)
@@ -275,7 +290,7 @@ alignmentprereq/
 
 ## Initiële check-catalogus
 
-Stand bij v0.3.0: 14 van 16 checks en acties zijn gebouwd en 11 daarvan zijn bij een klanttenant getest.
+Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een klanttenant getest is.
 
 | ID | Check of actie | Menu | Status |
 | --- | --- | --- | --- |
@@ -297,8 +312,41 @@ Stand bij v0.3.0: 14 van 16 checks en acties zijn gebouwd en 11 daarvan zijn bij
 | EXO-006 | Anti-phishing: uitgesloten domeinen/afzenders, afwijkingen van standaard, toegestane spoofing | 11 | Getest |
 | GST-001 | Gastaccounts 90 dagen of nooit aangemeld, met kopie naar klembord | 19 | Gebouwd, niet getest |
 | LIC-001 | Entra ID P1/P2 aanwezig | 30 | Gebouwd, niet getest |
+| APP-001 | Apps met een pad naar Global Administrator: rechten, Entra-rollen, owners, credentials, laatste gebruik en advies | 34 | Gebouwd, niet getest |
+| APP-002 | Hoog geprivilegieerde apps die vanaf één IP-adres werken | 35 | Nog te bouwen |
+| APP-ACT-01 | CA-policy voorstellen die zo'n app tot vaste adressen beperkt | 23 | Nog te bouwen |
+| APP-003 | Rapport met stappen, inclusief opruimen van ongebruikte apps | - | Nog te bouwen |
 
 Statussen per check: **Klaar**, **Actie nodig** (kan aan na kleine fix), **Blokkerend** (niet aanzetten), **Niet van toepassing**, **Niet uitgevoerd** (rechten of licentie ontbreken).
+
+## App-check: apps met hoge rechten
+
+Een app met te hoge rechten is een aanvalspad: wie de app, een credential of een owner overneemt, kan Global Administrator worden. De check laat zien of een tenant hiervoor kwetsbaar is en wat er moet gebeuren.
+
+**APP-001 (optie 34, alleen lezen)**
+
+- **Rechten:** applicatierechten en delegated rechten op Microsoft Graph met een direct of indirect pad naar Global Administrator. De indeling volgt Maester MT.1050/MT.1051.
+- **Entra-rollen op apps:** onder meer Global Administrator, Privileged Role Administrator en Application Administrator, alleen als ze op de hele tenant gelden.
+- **Owners:** van de service principal en van de app-registratie.
+- **Credentials:** aantal geldige secrets en certificaten, alleen voor apps die in de tenant zelf geregistreerd zijn.
+- **Laatste gebruik:** als app en delegated, uit `servicePrincipalSignInActivities` (beta, Entra ID P1). Standaard is een app na 90 dagen mogelijk ongebruikt. Ontbreken in het rapport is geen bewijs dat een app nooit gebruikt is.
+- De app van deze module zelf wordt herkend en apart benoemd.
+- Extra rechten zijn niet nodig; de bestaande leesrechten volstaan volgens de documentatie. Nog bevestigen bij de eerste test.
+
+**APP-002 (optie 35)**
+
+- Leest de aanmeldingen van service principals (beta, Entra ID P1) voor de apps uit APP-001 en telt de IP-adressen.
+- Eén vast adres over de hele periode is een kandidaat voor beperking. Toon ook de periode en het aantal aanmeldingen, want weinig aanmeldingen zeggen weinig.
+
+**APP-ACT-01 (optie 23)**
+
+- Stelt per gekozen app een CA-policy voor en maakt die na bevestiging aan in report-only.
+- Vereist Workload Identities Premium, dat niet in Business Premium zit, en werkt alleen voor single-tenant apps die in de tenant geregistreerd zijn. In andere gevallen toont de module alleen het advies.
+
+**APP-003 (rapport)**
+
+- Per app de stappen in volgorde: ongebruikte app uitschakelen en later verwijderen, owners weghalen, rechten verlagen, secret vervangen door certificaat, IP-beperking.
+- Uitschakelen gaat vóór verwijderen, zodat een vergeten koppeling snel te herstellen is.
 
 ## Rapportage en output
 
@@ -314,7 +362,7 @@ Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg be
 
 | Eis | Invulling |
 | --- | --- |
-| Uitlezen read-only | Opties 10–19 gebruiken alleen Get-/List-calls; een Pester-test faalt als zo’n functie een Set-/New-/Remove-cmdlet of POST/PATCH/DELETE bevat |
+| Uitlezen read-only | Opties 10–19 en 30–49 gebruiken alleen Get-/List-calls; een Pester-test faalt als zo’n functie een Set-/New-/Remove-cmdlet of POST/PATCH/DELETE bevat |
 | Schrijfacties gecontroleerd | Alleen app-beheer en opties 20+ schrijven; altijd selectie, bevestiging, `-WhatIf`-ondersteuning en back-up vóór verwijderen |
 | Minimale rechten | Schrijfrechten (`Policy.ReadWrite.ConditionalAccess`, `User.EnableDisableAccount.All`, `User.DeleteRestore.All`) alleen met `-EnableActions` |
 | Platform | PowerShell 7.4+ op Windows (install.ps1), macOS en Linux (install.sh) |
@@ -336,7 +384,8 @@ Fase 1 t/m 5 zijn klaar en staan in release v0.2.0; fase 6 is de volgende.
 4. **Uitleesopties** (klaar): 10–19.
 5. **Eerste actie** (klaar): 20.
 6. **Volgende** (gebouwd in v0.3.0, nog testen): licentiecheck (30), break-glass accounts (31) en gebruikers zonder MFA (32).
-7. **Daarna**: sign-in en audit logs (nieuwe nummers, want 10–19 zijn vol), check-framework met status per check en Inforcer-mapping, PowerShell-objecten als uitvoer voor `Export-Csv`, transcript per sessie, test die afdwingt dat uitleesopties niets wijzigen, controle van rollen vóór optie 1, HTML/JSON-rapport.
+7. **App-check** (vanaf v0.7.0): APP-001 is gebouwd en moet nog getest worden bij een tenant; daarna APP-002, het rapport (APP-003) en als laatste de CA-policy (APP-ACT-01).
+8. **Daarna**: sign-in en audit logs (nieuwe nummers, want 10–19 zijn vol), check-framework met status per check en Inforcer-mapping, PowerShell-objecten als uitvoer voor `Export-Csv`, transcript per sessie, test die afdwingt dat uitleesopties niets wijzigen, controle van rollen vóór optie 1, HTML/JSON-rapport.
 
 ## Risico’s en open vragen
 
@@ -355,6 +404,7 @@ Fase 1 t/m 5 zijn klaar en staan in release v0.2.0; fase 6 is de volgende.
 - [ ] Certificaat verlengen via `addKey` zonder login: uitzoeken of de app daarvoor eigenaar van zichzelf moet zijn (`Application.ReadWrite.OwnedBy`).
 - [ ] Nummering: 10–19 (uitlezen) zijn vol. Nieuwe uitleesopties krijgen 30–49, acties blijven 20–29?
 - [ ] Kan Inforcer de baseline-policynamen/ID’s via API leveren voor de mapping?
+- [ ] App-check: ook rechten op data meenemen (Mail, Files, Sites, Exchange), of alleen paden naar Global Administrator?
 - [ ] Welke drempels gelden, bijv. 0 legacy aanmeldingen of uitzonderingen voor bekende devices?
 
 ## Backlog en toekomstige ideeën

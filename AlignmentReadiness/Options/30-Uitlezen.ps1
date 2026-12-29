@@ -16,3 +16,8 @@ Register-AlignmentMenuOption -Number 33 -Group Uitlezen -Label 'MFA: wie heeft z
     $days = Read-AlignmentNumber -Prompt 'Hoeveel dagen terugkijken (max. 30)?' -Default 30
     Get-AlignmentUserWithoutRecentMfa -Days ([math]::Min($days, 30))
 }
+
+Register-AlignmentMenuOption -Number 34 -Group Uitlezen -Label 'Apps met hoge rechten: owners, credentials en laatste gebruik' -RequiresConnection -Action {
+    $days = Read-AlignmentNumber -Prompt 'Na hoeveel dagen zonder aanmelding is een app mogelijk ongebruikt?' -Default 90
+    Get-AlignmentPrivilegedApp -Days $days
+}
