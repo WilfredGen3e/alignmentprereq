@@ -43,7 +43,7 @@ Vergeleken op 29-12-2026 met de broncode van Maester. Maester toetst of een inst
 - Geen vervanging van Inforcer: de module adviseert en ruimt gericht op, Inforcer alignt.
 - Geen dashboard of dataopslag in v1; output is de console (HTML en JSON later).
 - Geen koppelingen met andere tools in v1.
-- Geen algemene toets van instellingen tegen best practices; dat doen Maester en Inforcer.
+- Geen algemene toets van instellingen tegen best practices; dat doen Maester en Inforcer. Uitzondering: optie 26, omdat het groeps-ID per tenant verschilt en dus niet uit een baseline komt.
 - Geen check op de baseline tenant zelf.
 
 ## Gebruikers en use cases
@@ -163,7 +163,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 **Repository**
 
 - Publieke repository [WilfredGen3e/alignmentprereq](https://github.com/WilfredGen3e/alignmentprereq) met branch `main` en releases per tag; code, docs en deze PRD staan daar.
-- GitHub Actions: PSScriptAnalyzer, Pester, installatietest op Windows en Linux. Een nieuwe ModuleVersion in main levert automatisch tag en release (zip en tar.gz) op.
+- GitHub Actions: PSScriptAnalyzer, Pester, installatietest op Windows en Linux. Een nieuwe ModuleVersion in main levert automatisch tag en release (zip en tar.gz) op, maar pas nadat lint en tests op main geslaagd zijn.
 - Geen tenant-ID’s, certificaten of rapporten in de repo (`.gitignore`).
 
 ## Interactief menu
@@ -171,7 +171,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 `Start-AlignmentMenu` toont een genummerd menu; je kiest met een cijfer en krijgt het resultaat direct als tabel in de console.
 
 ```text
-AlignmentReadiness 0.7.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
+AlignmentReadiness 0.8.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
 
  Toegang
     1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
@@ -203,6 +203,7 @@ AlignmentReadiness 0.7.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 1
    20. Uitgeschakelde CA-policies verwijderen (zelf kiezen, met back-up)
    21. Shared mailboxen: accounts uitschakelen waarop nooit is aangemeld (kiezen of alles)
    22. Gastaccounts opruimen: nooit of lang niet gebruikt (kiezen of alles, verwijderen of uitschakelen)
+   26. Teams aanmaken beperken tot een groep (standaard sg-Teams-Creators)
 
  Module
    90. Module bijwerken
@@ -218,7 +219,7 @@ Keuze:
 
 - Na elke optie keert het menu terug; filters (periode, user) worden gevraagd met een standaardwaarde, bijv. 7 dagen.
 - Alles loopt via het menu; je hoeft geen losse cmdlets te kennen. Nieuwe opties zijn een bestand in `Options/` en verschijnen vanzelf in het menu.
-- Optie 1, 4 en 6 vragen om een delegated login als klantadmin (optie 2 alleen als verlengen zonder login niet lukt); alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
+- Optie 1, 4, 6 en 26 vragen om een delegated login als klantadmin (optie 2 alleen als verlengen zonder login niet lukt); alle andere opties gebruiken de app. Zonder app staan ze grijs met de melding “eerst optie 1”.
 - Nummering per groep (1–9 toegang, 10–19 uitlezen, 20+ acties) laat ruimte voor uitbreiding zonder hernummeren.
 
 **Acties: selecteren en bevestigen**
@@ -291,7 +292,7 @@ alignmentprereq/
 
 ## Initiële check-catalogus
 
-Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een klanttenant getest is.
+Stand bij v0.8.0; de kolom Status laat per check zien of hij gebouwd en bij een klanttenant getest is.
 
 | ID | Check of actie | Menu | Status |
 | --- | --- | --- | --- |
@@ -300,7 +301,7 @@ Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een 
 | CA-004 | Break-glass accounts aanwezig en uitgesloten in CA | 31 | Gebouwd, niet getest |
 | CA-005 | CA-policies en security defaults, zonder Microsoft-managed policies | 12 | Getest |
 | CA-ACT-01 | Uitgeschakelde CA-policies verwijderen (selectie, bevestiging, back-up) | 20 | Getest |
-| EXO-ACT-01 | Accounts van shared mailboxen uitschakelen waarop nooit is aangemeld (nummers of alles, een bevestiging, lijst op schijf) | 21 | Gebouwd, niet getest |
+| EXO-ACT-01 | Accounts van shared mailboxen uitschakelen waarop nooit is aangemeld (nummers of alles, een bevestiging, vooraf een lijst op schijf) | 21 | Gebouwd, niet getest |
 | GST-ACT-01 | Gasten opruimen: uitnodiging > 90 dagen open, nooit aangemeld en > 1 jaar oud, > 1 jaar niet aangemeld, of al uitgeschakeld en > 180 dagen niet gebruikt | 22 | Gebouwd, niet getest |
 | MFA-001 | Gebruikers met alleen voice/SMS (Windows Hello telt niet) en status in methodenbeleid | 13 | Getest |
 | MFA-002 | Gebruikers zonder MFA-registratie | 32 | Gebouwd, niet getest |
@@ -318,6 +319,7 @@ Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een 
 | APP-004 | Apps met een geldig client secret, verloopdatum, laatste gebruik en status van de app management policy | 36 | Gebouwd, niet getest |
 | APP-ACT-02 | Nieuwe secrets blokkeren voor apps vanaf vandaag, met back-up van de policy | 24 | Nog te bouwen |
 | APP-ACT-01 | CA-policy voorstellen die zo'n app tot vaste adressen beperkt | 23 | Nog te bouwen |
+| GRP-ACT-01 | Aanmaken van Microsoft 365-groepen en teams beperken tot leden van een groep, of die beperking opheffen | 26 | Gebouwd, niet getest |
 | APP-003 | Rapport met stappen, inclusief opruimen van ongebruikte apps | - | Nog te bouwen |
 
 Statussen per check: **Klaar**, **Actie nodig** (kan aan na kleine fix), **Blokkerend** (niet aanzetten), **Niet van toepassing**, **Niet uitgevoerd** (rechten of licentie ontbreken).
@@ -328,10 +330,10 @@ Een app met te hoge rechten is een aanvalspad: wie de app, een credential of een
 
 **APP-001 (optie 34, alleen lezen)**
 
-- **Rechten:** applicatierechten en delegated rechten op Microsoft Graph met een direct of indirect pad naar Global Administrator. De indeling volgt Maester MT.1050/MT.1051.
+- **Rechten:** applicatierechten en delegated rechten op Microsoft Graph met een direct of indirect pad naar Global Administrator. De indeling volgt Maester MT.1050/MT.1051, aangevuld met drie rechten die Microsoft als kritiek aanmerkt.
 - **Entra-rollen op apps:** onder meer Global Administrator, Privileged Role Administrator en Application Administrator, alleen als ze op de hele tenant gelden.
-- **Owners:** van de service principal en van de app-registratie.
-- **Credentials:** aantal geldige secrets en certificaten, alleen voor apps die in de tenant zelf geregistreerd zijn.
+- **Owners:** van de service principal en van de app-registratie. Alleen een owner zonder passende adminrol op de hele tenant is een extra aanvalspad; rollen via een groep en eligible (PIM) tellen mee.
+- **Credentials:** aantal geldige secrets en certificaten, alleen voor apps die in de tenant zelf geregistreerd zijn. Daarnaast het aantal geldige credentials op de service principal zelf, ook bij apps van leveranciers; managed identities en SAML-apps vallen daarbuiten.
 - **Laatste gebruik:** als app en delegated, uit `servicePrincipalSignInActivities` (beta, Entra ID P1). Standaard is een app na 90 dagen mogelijk ongebruikt. Ontbreken in het rapport is geen bewijs dat een app nooit gebruikt is.
 - Een eigen app met alleen applicatierechten en zonder geldig secret, certificaat of federated credential krijgt het advies om op te ruimen.
 - De app van deze module zelf wordt herkend en apart benoemd.
@@ -364,6 +366,15 @@ Een app met te hoge rechten is een aanvalspad: wie de app, een credential of een
 - Per app de stappen in volgorde: ongebruikte app uitschakelen en later verwijderen, owners weghalen, rechten verlagen, secret vervangen door certificaat, IP-beperking.
 - Uitschakelen gaat vóór verwijderen, zodat een vergeten koppeling snel te herstellen is.
 
+## Teams aanmaken beperken (optie 26)
+
+- Standaardnaam van de groep is `sg-Teams-Creators`; een andere naam kan worden ingetypt. Een bestaande groep met die naam wordt gebruikt, anders maakt de module een beveiligingsgroep.
+- Toont wie de laatste 30 dagen groepen of teams maakte (audit logs) als kandidaat-leden. Gasten en uitgeschakelde accounts vallen af.
+- Geldt voor alle Microsoft 365-groepen, dus ook vanuit Outlook, SharePoint, Planner en Viva Engage. Beheerders houden eigen routes.
+- Graph vervangt alle groepsinstellingen in een keer; de module leest ze vlak voor het schrijven opnieuw en stuurt ze volledig mee.
+- Een lege groep wordt geweigerd. Eerst groep en leden, daarna pas de beperking.
+- Wijzigen gaat met een aparte klantadmin-login (`GroupSettings.ReadWrite.All`, `Group.ReadWrite.All`); de app van de module krijgt geen extra rechten.
+
 ## Rapportage en output
 
 In v1 komt alle uitvoer als tabel in de PowerShell-console; bestanden volgen later.
@@ -372,7 +383,7 @@ In v1 komt alle uitvoer als tabel in de PowerShell-console; bestanden volgen lat
 - **Objecten**: elke functie geeft PowerShell-objecten terug, zodat `| Export-Csv` of `| Out-GridView` (Windows) direct werkt.
 - **Later**: HTML-rapport en JSON per tenant op basis van hetzelfde resultaatmodel.
 
-Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg behalve de JSON-back-up van verwijderde CA-policies.
+Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg behalve lokaal bij acties: de JSON-back-up van verwijderde CA-policies, de lijsten van uitgeschakelde of verwijderde accounts en de vorige groepsinstellingen (optie 26).
 
 ## Non-functionele eisen
 

@@ -11,3 +11,8 @@ Register-AlignmentMenuOption -Number 21 -Group Acties -Label 'Shared mailboxen: 
 Register-AlignmentMenuOption -Number 22 -Group Acties -Label 'Gastaccounts opruimen: nooit of lang niet gebruikt (kiezen of alles)' -RequiresConnection -Action {
     Remove-AlignmentStaleGuest
 }
+
+# 23, 24 en 25 zijn gereserveerd voor de app-acties (zie docs/PRD.md).
+Register-AlignmentMenuOption -Number 26 -Group Acties -Label 'Teams aanmaken beperken tot een groep (standaard sg-Teams-Creators)' -RequiresConnection -Action {
+    Set-AlignmentTeamsCreator
+}
