@@ -197,6 +197,7 @@ AlignmentReadiness 0.7.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 1
    32. Gebruikers zonder MFA-registratie
    33. MFA: wie heeft zich lang niet interactief met MFA aangemeld?
    34. Apps met hoge rechten: owners, credentials en laatste gebruik
+   36. Apps met client secrets: kun je nieuwe secrets blokkeren?
 
  Acties
    20. Uitgeschakelde CA-policies verwijderen (zelf kiezen, met back-up)
@@ -314,6 +315,8 @@ Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een 
 | LIC-001 | Entra ID P1/P2 aanwezig | 30 | Gebouwd, niet getest |
 | APP-001 | Apps met een pad naar Global Administrator: rechten, Entra-rollen, owners, credentials, laatste gebruik en advies | 34 | Gebouwd, niet getest |
 | APP-002 | Hoog geprivilegieerde apps die vanaf één IP-adres werken | 35 | Nog te bouwen |
+| APP-004 | Apps met een geldig client secret, verloopdatum, laatste gebruik en status van de app management policy | 36 | Gebouwd, niet getest |
+| APP-ACT-02 | Nieuwe secrets blokkeren voor apps vanaf vandaag, met back-up van de policy | 24 | Nog te bouwen |
 | APP-ACT-01 | CA-policy voorstellen die zo'n app tot vaste adressen beperkt | 23 | Nog te bouwen |
 | APP-003 | Rapport met stappen, inclusief opruimen van ongebruikte apps | - | Nog te bouwen |
 
@@ -330,6 +333,7 @@ Een app met te hoge rechten is een aanvalspad: wie de app, een credential of een
 - **Owners:** van de service principal en van de app-registratie.
 - **Credentials:** aantal geldige secrets en certificaten, alleen voor apps die in de tenant zelf geregistreerd zijn.
 - **Laatste gebruik:** als app en delegated, uit `servicePrincipalSignInActivities` (beta, Entra ID P1). Standaard is een app na 90 dagen mogelijk ongebruikt. Ontbreken in het rapport is geen bewijs dat een app nooit gebruikt is.
+- Een eigen app met alleen applicatierechten en zonder geldig secret, certificaat of federated credential krijgt het advies om op te ruimen.
 - De app van deze module zelf wordt herkend en apart benoemd.
 - Extra rechten zijn niet nodig; de bestaande leesrechten volstaan volgens de documentatie. Nog bevestigen bij de eerste test.
 
@@ -342,6 +346,18 @@ Een app met te hoge rechten is een aanvalspad: wie de app, een credential of een
 
 - Stelt per gekozen app een CA-policy voor en maakt die na bevestiging aan in report-only.
 - Vereist Workload Identities Premium, dat niet in Business Premium zit, en werkt alleen voor single-tenant apps die in de tenant geregistreerd zijn. In andere gevallen toont de module alleen het advies.
+
+**APP-004 (optie 36, alleen lezen)**
+
+- Toont of nieuwe client secrets geblokkeerd zijn in de standaard app management policy, en vanaf welke datum.
+- Toont per app het aantal geldige secrets, wanneer het laatste verloopt, het laatste gebruik en of er nog een nieuw secret bij mag.
+- Bestaande secrets blijven na het blokkeren werken tot ze verlopen. Uitzonderingen per app worden alleen geteld, niet verwerkt.
+
+**APP-ACT-02 (optie 24)**
+
+- Volgorde per klant: blokkeren voor nieuwe apps, bestaande apps met een secret overzetten of een uitzondering geven, daarna blokkeren voor alle apps.
+- Let op bij koppelingen van leveranciers waarvan de installatie zelf een app met secret aanmaakt; die mislukken na het blokkeren.
+- Een PATCH vervangt de hele lijst met restricties, dus eerst de huidige policy lezen, bewaren en aanvullen. Hiervoor is een extra schrijfrecht nodig.
 
 **APP-003 (rapport)**
 
@@ -384,7 +400,7 @@ Fase 1 t/m 5 zijn klaar en staan in release v0.2.0; fase 6 is de volgende.
 4. **Uitleesopties** (klaar): 10–19.
 5. **Eerste actie** (klaar): 20.
 6. **Volgende** (gebouwd in v0.3.0, nog testen): licentiecheck (30), break-glass accounts (31) en gebruikers zonder MFA (32).
-7. **App-check** (vanaf v0.7.0): APP-001 is gebouwd en moet nog getest worden bij een tenant; daarna APP-002, het rapport (APP-003) en als laatste de CA-policy (APP-ACT-01).
+7. **App-check** (vanaf v0.7.0): APP-001 en APP-004 zijn gebouwd en moeten nog getest worden bij een tenant; daarna APP-002, secrets blokkeren (APP-ACT-02), het rapport (APP-003) en als laatste de CA-policy (APP-ACT-01).
 8. **Daarna**: sign-in en audit logs (nieuwe nummers, want 10–19 zijn vol), check-framework met status per check en Inforcer-mapping, PowerShell-objecten als uitvoer voor `Export-Csv`, transcript per sessie, test die afdwingt dat uitleesopties niets wijzigen, controle van rollen vóór optie 1, HTML/JSON-rapport.
 
 ## Risico’s en open vragen

@@ -1,4 +1,4 @@
-# Uitleesfuncties voor apps (service principals) met hoge rechten, menuoptie 34. Alles read-only.
+# Uitleesfuncties voor apps: hoge rechten (menuoptie 34) en client secrets (menuoptie 36). Alles read-only.
 
 # Graph-rechten waarmee een app zichzelf of een ander Global Administrator kan maken.
 # direct: in een stap; indirect: via een omweg (groep, credential, policy).
@@ -89,6 +89,23 @@ function Select-AlignmentAppGrant {
     }
 }
 
+function Get-AlignmentAppActivity {
+    # Laatste gebruik per appId, of $null als het rapport niet beschikbaar is. Staat alleen in de beta-API.
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    $activity = @{}
+    try {
+        foreach ($a in Invoke-AlignmentGraph -Uri '/beta/reports/servicePrincipalSignInActivities' -All) { $activity[[string] $a.appId] = $a }
+    }
+    catch {
+        Write-Host "Laatste gebruik niet beschikbaar (vereist Entra ID P1): $($_.Exception.Message)" -ForegroundColor Yellow
+        return $null
+    }
+    $activity
+}
+
 function Get-AlignmentAppLastUse {
     # Laatste aanmelding waarbij de app zelf de client was. Gebruik van de app als API telt niet mee.
     [CmdletBinding()]
@@ -113,7 +130,7 @@ function Select-AlignmentPrivilegedApp {
     param(
         [object[]] $Grant = @(),                 # uitvoer van Select-AlignmentAppGrant
         [hashtable] $SpById = @{},               # id -> service principal
-        [hashtable] $DetailById = @{},           # id -> @{ Owners; SecretCount; CertificateCount }
+        [hashtable] $DetailById = @{},           # id -> @{ Owners; SecretCount; CertificateCount; NoCredential }
         [hashtable] $ActivityByAppId,            # $null = rapport niet beschikbaar
         [string] $TenantId,
         [string] $OwnAppId,
@@ -142,7 +159,10 @@ function Select-AlignmentPrivilegedApp {
         $advice = @()
         if ($isOwn) { $advice += 'opruimen met optie 4 als je klaar bent' }
         else {
-            if ($known -and (-not $use.Last -or $use.Last -lt $cutoff)) { $advice += 'mogelijk ongebruikt: navragen en opruimen' }
+            # Een app met delegated rechten kan ook zonder credential werken (public client), dus die valt hierbuiten.
+            $appOnly = @($group.Group | Where-Object Kind -Like 'delegated*').Count -eq 0
+            if ($detail -and $detail.NoCredential -and $appOnly) { $advice += 'geen geldige credentials: waarschijnlijk op te ruimen' }
+            elseif ($known -and (-not $use.Last -or $use.Last -lt $cutoff)) { $advice += 'mogelijk ongebruikt: navragen en opruimen' }
             else { $advice += 'nagaan of deze rechten nodig zijn' }
             if ($owners.Count -gt 0) { $advice += 'owners verwijderen: die kunnen de app overnemen' }
             if ($detail -and $detail.SecretCount -gt 0) { $advice += 'secret vervangen door certificaat' }
@@ -173,16 +193,19 @@ function Get-AlignmentAppDetail {
     param([Parameter(Mandatory)] [object] $ServicePrincipal, [string] $TenantId)
 
     $owners = @(Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$($ServicePrincipal.id)/owners" -All)
-    $secrets = $null; $certificates = $null
+    $secrets = $null; $certificates = $null; $noCredential = $false
+    $now = Get-Date
 
     # De app-registratie (met credentials) staat alleen in deze tenant als de app van de klant zelf is.
     if ($TenantId -and [string] $ServicePrincipal.appOwnerOrganizationId -eq $TenantId) {
         try {
             $app = Invoke-AlignmentGraph -Uri "/v1.0/applications(appId='$($ServicePrincipal.appId)')?`$select=id,passwordCredentials,keyCredentials"
             $owners += @(Invoke-AlignmentGraph -Uri "/v1.0/applications/$($app.id)/owners" -All)
-            $now = Get-Date
             $secrets = @($app.passwordCredentials | Where-Object { $_ -and [datetime] $_.endDateTime -gt $now }).Count
             $certificates = @($app.keyCredentials | Where-Object { $_ -and [datetime] $_.endDateTime -gt $now }).Count
+            if ($secrets + $certificates -eq 0) {
+                $noCredential = Test-AlignmentAppWithoutCredential -ApplicationId $app.id -ServicePrincipalId $ServicePrincipal.id
+            }
         }
         catch {
             if ((Get-AlignmentHttpStatus $_) -ne 404) { throw }
@@ -190,7 +213,26 @@ function Get-AlignmentAppDetail {
     }
 
     $names = $owners | Where-Object { $_ } | ForEach-Object { if ($_.userPrincipalName) { $_.userPrincipalName } elseif ($_.displayName) { $_.displayName } else { [string] $_.id } }
-    @{ Owners = @($names | Sort-Object -Unique); SecretCount = $secrets; CertificateCount = $certificates }
+    @{ Owners = @($names | Sort-Object -Unique); SecretCount = $secrets; CertificateCount = $certificates; NoCredential = $noCredential }
+}
+
+function Test-AlignmentAppWithoutCredential {
+    # Ook geen federated credentials en geen credentials op de service principal? Bij twijfel $false.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [string] $ApplicationId, [Parameter(Mandatory)] [string] $ServicePrincipalId)
+
+    try {
+        $federated = @(Invoke-AlignmentGraph -Uri "/v1.0/applications/$ApplicationId/federatedIdentityCredentials" -All)
+        $sp = Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$ServicePrincipalId`?`$select=id,passwordCredentials,keyCredentials"
+    }
+    catch {
+        Write-Verbose "Credentials niet volledig uit te lezen: $($_.Exception.Message)"
+        return $false
+    }
+    $now = Get-Date
+    $valid = @(@($sp.passwordCredentials) + @($sp.keyCredentials) | Where-Object { $_ -and [datetime] $_.endDateTime -gt $now })
+    $federated.Count -eq 0 -and $valid.Count -eq 0
 }
 
 function Get-AlignmentPrivilegedApp {
@@ -213,15 +255,7 @@ function Get-AlignmentPrivilegedApp {
             -RoleAssignment @(Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleAssignments?$select=principalId,roleDefinitionId,directoryScopeId' -All) |
             Where-Object { $spById.ContainsKey($_.SpId) })
 
-    # Het gebruiksrapport staat alleen in de beta-API.
-    $activity = @{}
-    try {
-        foreach ($a in Invoke-AlignmentGraph -Uri '/beta/reports/servicePrincipalSignInActivities' -All) { $activity[[string] $a.appId] = $a }
-    }
-    catch {
-        $activity = $null
-        Write-Host "Laatste gebruik niet beschikbaar (vereist Entra ID P1): $($_.Exception.Message)" -ForegroundColor Yellow
-    }
+    $activity = Get-AlignmentAppActivity
 
     $tenantId = [string] $script:Session.TenantId
     $detail = @{}
@@ -244,6 +278,127 @@ function Get-AlignmentPrivilegedApp {
 
     if (Read-AlignmentConfirmation -Prompt 'Lijst (app, rechten en advies) naar het klembord kopieren?') {
         $text = ($rows | ForEach-Object { "$($_.App) [$($_.Pad)] - $($_.Rechten) - $($_.Advies)" }) -join [Environment]::NewLine
+        Copy-AlignmentToClipboard -Text $text -Description "$($rows.Count) apps"
+    }
+}
+
+# ---- 36. Client secrets en het blokkeren daarvan -----------------------------------
+
+function Get-AlignmentSecretRestriction {
+    <#
+    .SYNOPSIS
+        Status van 'nieuwe secrets blokkeren' (passwordAddition) in de standaard app management policy.
+        After is de ingangsdatum: alleen apps die daarna zijn aangemaakt vallen eronder ($null = alle apps).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [object] $Policy,
+        [Parameter(Mandatory)] [ValidateSet('applicationRestrictions', 'servicePrincipalRestrictions')] [string] $Scope
+    )
+
+    $restriction = $null
+    if ($Policy -and $Policy.$Scope) {
+        $restriction = $Policy.$Scope.passwordCredentials | Where-Object { $_.restrictionType -eq 'passwordAddition' } | Select-Object -First 1
+    }
+    $enabled = [bool] ($Policy -and $Policy.isEnabled -and $restriction -and "$($restriction.state)" -ne 'disabled')
+    $after = if ($enabled -and $restriction.restrictForAppsCreatedAfterDateTime) { [datetime] $restriction.restrictForAppsCreatedAfterDateTime }
+    # Graph gebruikt het jaar 1 voor 'geen datum'.
+    if ($after -and $after.Year -le 1) { $after = $null }
+    [pscustomobject]@{ Enabled = $enabled; After = $after }
+}
+
+function Select-AlignmentAppSecret {
+    <#
+    .SYNOPSIS
+        Een regel per app of service principal met een geldig secret, eerst verlopende bovenaan.
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]] $Item = @(),
+        [Parameter(Mandatory)] [string] $Location,
+        [Parameter(Mandatory)] [object] $Restriction,
+        [hashtable] $ActivityByAppId,            # $null = rapport niet beschikbaar
+        [int] $Days = 90,
+        [datetime] $Now = (Get-Date)
+    )
+
+    $known = $null -ne $ActivityByAppId
+    foreach ($i in $Item) {
+        # Bij SAML-apps hoort het 'secret' bij het ondertekeningscertificaat; dat is geen client secret.
+        if ("$($i.preferredSingleSignOnMode)" -eq 'saml') { continue }
+        $valid = @($i.passwordCredentials | Where-Object { $_ -and [datetime] $_.endDateTime -gt $Now } | ForEach-Object { [datetime] $_.endDateTime } | Sort-Object)
+        if ($valid.Count -eq 0) { continue }
+        $hasCertificate = @($i.keyCredentials | Where-Object { $_ -and [datetime] $_.endDateTime -gt $Now }).Count -gt 0
+
+        $use = Get-AlignmentAppLastUse -Activity $(if ($known) { $ActivityByAppId[[string] $i.appId] })
+        $unused = $known -and (-not $use.Last -or $use.Last -lt $Now.AddDays(-$Days))
+        $blocked = $Restriction.Enabled -and (-not $Restriction.After -or ($i.createdDateTime -and [datetime] $i.createdDateTime -gt $Restriction.After))
+
+        [pscustomobject]@{
+            App             = $i.displayName
+            Plek            = $Location
+            Secrets         = $valid.Count
+            EersteVerloopt  = $valid[0].ToLocalTime().ToString('dd-MM-yyyy')
+            LaatsteVerloopt = $valid[-1].ToLocalTime().ToString('dd-MM-yyyy')
+            DagenOver       = [int] [math]::Floor(($valid[-1] - $Now).TotalDays)
+            Certificaat     = if ($hasCertificate) { 'ja' } else { 'nee' }
+            NieuwSecretMag  = if ($blocked) { 'NEE' } else { 'ja' }
+            LaatsteGebruik  = if ($use.Last) { Format-AlignmentDate $use.Last } elseif ($known) { 'niet gevonden' } else { 'onbekend' }
+            Advies          = if ($unused) { 'mogelijk ongebruikt: navragen en opruimen' }
+            elseif ($hasCertificate) { 'nagaan of het secret nog nodig is' }
+            else { 'overzetten op certificaat, of uitzondering maken' }
+            AppId           = [string] $i.appId
+        }
+    }
+}
+
+function Get-AlignmentAppSecretOverview {
+    [CmdletBinding()]
+    param([int] $Days = 90)
+
+    $policy = Invoke-AlignmentGraph -Uri '/v1.0/policies/defaultAppManagementPolicy'
+    $scopes = @(
+        @{ Name = 'applicationRestrictions'; Label = 'App-registraties:   ' }
+        @{ Name = 'servicePrincipalRestrictions'; Label = 'Service principals: ' }
+    )
+    $restriction = @{}
+    Write-Host ''
+    Write-Host 'Nieuwe client secrets blokkeren (standaard app management policy)' -ForegroundColor Cyan
+    foreach ($s in $scopes) {
+        $r = Get-AlignmentSecretRestriction -Policy $policy -Scope $s.Name
+        $restriction[$s.Name] = $r
+        $text = if (-not $r.Enabled) { 'uit' } elseif ($r.After) { "aan voor apps aangemaakt na $($r.After.ToLocalTime().ToString('dd-MM-yyyy'))" } else { 'aan voor alle apps' }
+        Write-Host "  $($s.Label)" -NoNewline
+        Write-Host $text -ForegroundColor $(if ($r.Enabled) { 'Green' } else { 'Yellow' })
+    }
+
+    try {
+        $custom = @(Invoke-AlignmentGraph -Uri '/v1.0/policies/appManagementPolicies' -All).Count
+        if ($custom -gt 0) { Write-Host "  $custom eigen app-policy/policies; uitzonderingen per app zijn hieronder niet verwerkt." -ForegroundColor Yellow }
+    }
+    catch {
+        Write-Host '  Uitzonderingen per app niet uit te lezen.' -ForegroundColor DarkGray
+    }
+
+    Write-Host 'Apps en secrets ophalen...' -ForegroundColor DarkGray
+    $apps = @(Invoke-AlignmentGraph -Uri '/v1.0/applications?$select=id,appId,displayName,createdDateTime,passwordCredentials,keyCredentials&$top=999' -All)
+    $sps = @(Invoke-AlignmentGraph -Uri '/v1.0/servicePrincipals?$select=id,appId,displayName,createdDateTime,preferredSingleSignOnMode,passwordCredentials,keyCredentials&$top=999' -All)
+    $activity = Get-AlignmentAppActivity
+
+    $rows = @(
+        Select-AlignmentAppSecret -Item $apps -Location 'app-registratie' -Restriction $restriction.applicationRestrictions -ActivityByAppId $activity -Days $Days
+        Select-AlignmentAppSecret -Item $sps -Location 'service principal' -Restriction $restriction.servicePrincipalRestrictions -ActivityByAppId $activity -Days $Days
+    ) | Sort-Object DagenOver, App
+    $rows = @($rows)
+    Write-AlignmentSection -Title 'Apps met een geldig client secret' -Rows $rows -Empty 'Geen apps met een geldig client secret: nieuwe secrets blokkeren raakt geen bestaande app.'
+    Write-Host "  Gecontroleerd: $($apps.Count) app-registratie(s) en $($sps.Count) service principal(s)." -ForegroundColor DarkGray
+    if ($rows.Count -eq 0) { return }
+
+    Write-Host '  Blokkeren voor alle apps laat bestaande secrets werken tot ze verlopen; daarna loopt de app vast.' -ForegroundColor Yellow
+    Write-Host '  Veilig begin: alleen blokkeren voor apps die vanaf vandaag worden aangemaakt.' -ForegroundColor Green
+    if (Read-AlignmentConfirmation -Prompt 'Lijst (app, verloopdatum en advies) naar het klembord kopieren?') {
+        $text = ($rows | ForEach-Object { "$($_.App) - secret verloopt $($_.LaatsteVerloopt) - $($_.Advies)" }) -join [Environment]::NewLine
         Copy-AlignmentToClipboard -Text $text -Description "$($rows.Count) apps"
     }
 }

@@ -21,3 +21,9 @@ Register-AlignmentMenuOption -Number 34 -Group Uitlezen -Label 'Apps met hoge re
     $days = Read-AlignmentNumber -Prompt 'Na hoeveel dagen zonder aanmelding is een app mogelijk ongebruikt?' -Default 90
     Get-AlignmentPrivilegedApp -Days $days
 }
+
+# 35 is gereserveerd voor de IP-analyse van apps (zie docs/PRD.md, APP-002).
+Register-AlignmentMenuOption -Number 36 -Group Uitlezen -Label 'Apps met client secrets: kun je nieuwe secrets blokkeren?' -RequiresConnection -Action {
+    $days = Read-AlignmentNumber -Prompt 'Na hoeveel dagen zonder aanmelding is een app mogelijk ongebruikt?' -Default 90
+    Get-AlignmentAppSecretOverview -Days $days
+}

@@ -125,10 +125,111 @@ Describe 'Get-AlignmentPrivilegedApp' {
     }
 }
 
-Describe 'Optie 34' {
-    It 'bestaat en vraagt een verbinding' {
+Describe 'Advies zonder geldige credentials' {
+    It 'geldt alleen voor apps zonder delegated rechten' {
         InModuleScope AlignmentReadiness {
-            ($script:MenuOptions | Where-Object Number -EQ 34).RequiresConnection | Should -BeTrue
+            $sp = @{ 'a' = @{ id = 'a'; appId = 'app-a'; displayName = 'A' }; 'b' = @{ id = 'b'; appId = 'app-b'; displayName = 'B' } }
+            $none = @{ Owners = @(); SecretCount = 0; CertificateCount = 0; NoCredential = $true }
+            $rows = @(Select-AlignmentPrivilegedApp -SpById $sp -DetailById @{ 'a' = $none; 'b' = $none } -ActivityByAppId $null -Grant @(
+                    [pscustomobject]@{ SpId = 'a'; Name = 'Group.ReadWrite.All'; Kind = 'applicatie'; Path = 'indirect' }
+                    [pscustomobject]@{ SpId = 'b'; Name = 'Group.ReadWrite.All'; Kind = 'delegated, alle gebruikers'; Path = 'indirect' }))
+            $rows[0].Advies | Should -Match 'geen geldige credentials'
+            $rows[1].Advies | Should -Not -Match 'geen geldige credentials'
+        }
+    }
+
+    It 'telt federated credentials en credentials op de service principal mee, en is voorzichtig bij fouten' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph { if ($Uri -match 'servicePrincipals') { @{ id = 's'; passwordCredentials = @(); keyCredentials = @() } } }
+            Test-AlignmentAppWithoutCredential -ApplicationId 'o' -ServicePrincipalId 's' | Should -BeTrue
+            Mock Invoke-AlignmentGraph { if ($Uri -match 'federated') { @{ id = 'f' } } else { @{ id = 's' } } }
+            Test-AlignmentAppWithoutCredential -ApplicationId 'o' -ServicePrincipalId 's' | Should -BeFalse
+            Mock Invoke-AlignmentGraph { if ($Uri -match 'servicePrincipals') { @{ id = 's'; passwordCredentials = @(@{ endDateTime = '2099-01-01T00:00:00Z' }) } } }
+            Test-AlignmentAppWithoutCredential -ApplicationId 'o' -ServicePrincipalId 's' | Should -BeFalse
+            Mock Invoke-AlignmentGraph { throw '403' }
+            Test-AlignmentAppWithoutCredential -ApplicationId 'o' -ServicePrincipalId 's' | Should -BeFalse
+        }
+    }
+}
+
+Describe 'Get-AlignmentSecretRestriction' {
+    It 'leest <Naam>' -ForEach @(
+        @{ Naam = 'policy uit'; Aan = $false; State = 'enabled'; Datum = $null; Enabled = $false; Jaar = $null }
+        @{ Naam = 'restrictie uit'; Aan = $true; State = 'disabled'; Datum = $null; Enabled = $false; Jaar = $null }
+        @{ Naam = 'aan voor alle apps'; Aan = $true; State = 'enabled'; Datum = '0001-01-01T00:00:00Z'; Enabled = $true; Jaar = $null }
+        @{ Naam = 'aan vanaf een datum'; Aan = $true; State = 'enabled'; Datum = '2026-12-29T00:00:00Z'; Enabled = $true; Jaar = 2026 }
+    ) {
+        InModuleScope AlignmentReadiness -Parameters @{ C = $_ } {
+            $policy = @{ isEnabled = $C.Aan; applicationRestrictions = @{ passwordCredentials = @(@{ restrictionType = 'passwordAddition'; state = $C.State; restrictForAppsCreatedAfterDateTime = $C.Datum }) } }
+            $r = Get-AlignmentSecretRestriction -Policy $policy -Scope applicationRestrictions
+            $r.Enabled | Should -Be $C.Enabled
+            $year = if ($r.After) { $r.After.Year }
+            $year | Should -Be $C.Jaar
+        }
+    }
+
+    It 'is uit als er geen restricties zijn' {
+        InModuleScope AlignmentReadiness {
+            (Get-AlignmentSecretRestriction -Policy @{ isEnabled = $true } -Scope servicePrincipalRestrictions).Enabled | Should -BeFalse
+        }
+    }
+}
+
+Describe 'Select-AlignmentAppSecret' {
+    It 'toont alleen geldige client secrets, met de laatste verloopdatum en wat de policy betekent' {
+        InModuleScope AlignmentReadiness {
+            $items = @(
+                @{ appId = 'a'; displayName = 'A'; createdDateTime = '2025-01-01T00:00:00Z'; passwordCredentials = @(@{ endDateTime = '2027-02-01T12:00:00Z' }, @{ endDateTime = '2027-01-10T12:00:00Z' }, @{ endDateTime = '2020-01-01T00:00:00Z' }) }
+                @{ appId = 'b'; displayName = 'B'; createdDateTime = '2026-12-20T00:00:00Z'; passwordCredentials = @(@{ endDateTime = '2027-02-01T12:00:00Z' }); keyCredentials = @(@{ endDateTime = '2028-01-01T00:00:00Z' }) }
+                @{ appId = 'c'; displayName = 'Verlopen'; passwordCredentials = @(@{ endDateTime = '2020-01-01T00:00:00Z' }) }
+                @{ appId = 'd'; displayName = 'Saml'; preferredSingleSignOnMode = 'saml'; passwordCredentials = @(@{ endDateTime = '2028-01-01T00:00:00Z' }) }
+                @{ appId = 'e'; displayName = 'Geen'; passwordCredentials = @() })
+            $use = @{ lastSignInDateTime = '2026-12-28T08:00:00Z' }
+            $activity = @{ 'a' = @{ applicationAuthenticationClientSignInActivity = $use }; 'b' = @{ applicationAuthenticationClientSignInActivity = $use } }
+            $r = [pscustomobject]@{ Enabled = $true; After = [datetime] '2026-12-01' }
+            $rows = @(Select-AlignmentAppSecret -Item $items -Location 'app-registratie' -Restriction $r -ActivityByAppId $activity -Now ([datetime] '2026-12-29'))
+            $rows.App | Should -Be @('A', 'B')
+            $rows[0].Secrets | Should -Be 2
+            $rows[0].EersteVerloopt | Should -Be '10-01-2027'
+            $rows[0].LaatsteVerloopt | Should -Be '01-02-2027'
+            $rows.NieuwSecretMag | Should -Be @('ja', 'NEE')
+            $rows[0].Advies | Should -Match 'overzetten op certificaat'
+            $rows[1].Advies | Should -Match 'nog nodig'
+
+            $rows = @(Select-AlignmentAppSecret -Item $items[0] -Location 'x' -Restriction $r -ActivityByAppId @{} -Now ([datetime] '2026-12-29'))
+            $rows[0].Advies | Should -Match 'mogelijk ongebruikt'
+        }
+    }
+}
+
+Describe 'Get-AlignmentAppSecretOverview' {
+    It 'werkt van begin tot eind en doet alleen GET-aanroepen' {
+        InModuleScope AlignmentReadiness {
+            $script:Shown = $null
+            Mock Write-Host { }
+            Mock Write-AlignmentSection { $script:Shown = $Rows }
+            Mock Read-AlignmentConfirmation { $false }
+            Mock Invoke-AlignmentGraph {
+                switch -Regex ($Uri) {
+                    'defaultAppManagementPolicy' { @{ isEnabled = $false } }
+                    '/applications\?' { @{ appId = 'a'; displayName = 'A'; passwordCredentials = @(@{ endDateTime = '2099-06-01T00:00:00Z' }) } }
+                    '/servicePrincipals\?' { @{ appId = 'b'; displayName = 'B'; passwordCredentials = @(@{ endDateTime = '2098-06-01T00:00:00Z' }) } }
+                    'SignInActivities' { throw '403' }
+                }
+            }
+            Get-AlignmentAppSecretOverview
+            $script:Shown.App | Should -Be @('B', 'A')
+            $script:Shown.Plek | Should -Be @('service principal', 'app-registratie')
+            $script:Shown.LaatsteGebruik | Should -Be @('onbekend', 'onbekend')
+            Should -Invoke Invoke-AlignmentGraph -Times 0 -Exactly -ParameterFilter { $Method -and $Method -ne 'GET' }
+        }
+    }
+}
+
+Describe 'Opties 34 en 36' {
+    It 'optie <_> bestaat en vraagt een verbinding' -ForEach @(34, 36) {
+        InModuleScope AlignmentReadiness -Parameters @{ N = $_ } {
+            ($script:MenuOptions | Where-Object Number -EQ $N).RequiresConnection | Should -BeTrue
         }
     }
 }
