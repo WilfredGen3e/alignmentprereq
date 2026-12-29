@@ -2,7 +2,9 @@
 
 # Graph-rechten waarmee een app zichzelf of een ander Global Administrator kan maken.
 # direct: in een stap; indirect: via een omweg (groep, credential, policy).
-# Indeling volgt Maester MT.1050/MT.1051, gebaseerd op https://github.com/emiliensocchi/azure-tiering.
+# Indeling volgt Maester MT.1050/MT.1051, gebaseerd op https://github.com/emiliensocchi/azure-tiering,
+# aangevuld met rechten die Microsoft als kritiek aanmerkt:
+# https://learn.microsoft.com/security/saf/scenarios/minimize-damage/ai-enabled-attacks-secure-app-identities
 $script:AppPermissionRisk = @{
     'Policy.ReadWrite.ConditionalAccess'                   = 'direct'
     'PrivilegedAccess.ReadWrite.AzureADGroup'              = 'direct'
@@ -16,6 +18,7 @@ $script:AppPermissionRisk = @{
     'Application.ReadWrite.All'                            = 'indirect'
     'Application.ReadWrite.OwnedBy'                        = 'indirect'
     'AppRoleAssignment.ReadWrite.All'                      = 'indirect'
+    'DelegatedPermissionGrant.ReadWrite.All'               = 'indirect'
     'DeviceManagementConfiguration.ReadWrite.All'          = 'indirect'
     'DeviceManagementRBAC.ReadWrite.All'                   = 'indirect'
     'Directory.ReadWrite.All'                              = 'indirect'
@@ -24,7 +27,9 @@ $script:AppPermissionRisk = @{
     'Group.ReadWrite.All'                                  = 'indirect'
     'GroupMember.ReadWrite.All'                            = 'indirect'
     'Organization.ReadWrite.All'                           = 'indirect'
+    'Policy.ReadWrite.ApplicationConfiguration'            = 'indirect'
     'Policy.ReadWrite.AuthenticationMethod'                = 'indirect'
+    'Policy.ReadWrite.CrossTenantAccess'                   = 'indirect'
     'Policy.ReadWrite.PermissionGrant'                     = 'indirect'
     'PrivilegedEligibilitySchedule.ReadWrite.AzureADGroup' = 'indirect'
     'RoleEligibilitySchedule.ReadWrite.Directory'          = 'indirect'
@@ -130,7 +135,7 @@ function Select-AlignmentPrivilegedApp {
     param(
         [object[]] $Grant = @(),                 # uitvoer van Select-AlignmentAppGrant
         [hashtable] $SpById = @{},               # id -> service principal
-        [hashtable] $DetailById = @{},           # id -> @{ Owners; SecretCount; CertificateCount; NoCredential }
+        [hashtable] $DetailById = @{},           # id -> @{ Owners; SecretCount; CertificateCount; SpCredentialCount; NoCredential }; owner = @{ Name; IsAdmin }
         [hashtable] $ActivityByAppId,            # $null = rapport niet beschikbaar
         [string] $TenantId,
         [string] $OwnAppId,
@@ -164,7 +169,9 @@ function Select-AlignmentPrivilegedApp {
             if ($detail -and $detail.NoCredential -and $appOnly) { $advice += 'geen geldige credentials: waarschijnlijk op te ruimen' }
             elseif ($known -and (-not $use.Last -or $use.Last -lt $cutoff)) { $advice += 'mogelijk ongebruikt: navragen en opruimen' }
             else { $advice += 'nagaan of deze rechten nodig zijn' }
-            if ($owners.Count -gt 0) { $advice += 'owners verwijderen: die kunnen de app overnemen' }
+            if (@($owners | Where-Object { $_.IsAdmin -eq $false }).Count -gt 0) { $advice += 'owner zonder adminrol vervangen: die kan de app overnemen' }
+            elseif (@($owners | Where-Object { $null -eq $_.IsAdmin }).Count -gt 0) { $advice += 'nagaan of de owners een adminrol hebben' }
+            if ($detail -and $detail.SpCredentialCount -gt 0) { $advice += 'credentials op de service principal: nagaan wie die heeft toegevoegd' }
             if ($detail -and $detail.SecretCount -gt 0) { $advice += 'secret vervangen door certificaat' }
         }
 
@@ -173,9 +180,10 @@ function Select-AlignmentPrivilegedApp {
             Soort            = $kind
             Pad              = $path
             Rechten          = ($group.Group | Sort-Object Path, Name | ForEach-Object { "$($_.Name) ($($_.Kind))" }) -join ', '
-            Owners           = if ($owners.Count -gt 0) { $owners -join ', ' } elseif ($detail) { 'geen' } else { 'onbekend' }
+            Owners           = if ($owners.Count -gt 0) { @($owners | ForEach-Object { Format-AlignmentAppOwner $_ }) -join ', ' } elseif ($detail) { 'geen' } else { 'onbekend' }
             Secrets          = if ($detail -and $null -ne $detail.SecretCount) { $detail.SecretCount } else { '-' }
             Certificaten     = if ($detail -and $null -ne $detail.CertificateCount) { $detail.CertificateCount } else { '-' }
+            CredentialsOpSP  = if ($detail -and $null -ne $detail.SpCredentialCount) { $detail.SpCredentialCount } else { '-' }
             AccountAan       = if ($sp.accountEnabled) { 'ja' } else { 'nee' }
             LaatsteAlsApp    = if ($use.App) { Format-AlignmentDate $use.App } else { $empty }
             LaatsteDelegated = if ($use.Delegated) { Format-AlignmentDate $use.Delegated } else { $empty }
@@ -186,11 +194,80 @@ function Select-AlignmentPrivilegedApp {
     $rows | Sort-Object @{ Expression = { $_.Pad -ne 'direct' } }, App
 }
 
-function Get-AlignmentAppDetail {
-    # Owners (van de app en de service principal) en geldige credentials van de app-registratie.
+function Format-AlignmentAppOwner {
+    # Naam van de owner, met erbij als die geen adminrol heeft of als dat niet vast te stellen is.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [object] $Owner)
+
+    if ($null -eq $Owner.IsAdmin) { "$($Owner.Name) (adminrol onbekend)" }
+    elseif ($Owner.IsAdmin) { [string] $Owner.Name }
+    else { "$($Owner.Name) (geen adminrol)" }
+}
+
+function Get-AlignmentAppAdminId {
+    <#
+    .SYNOPSIS
+        ID's (gebruikers, groepen, apps) met een rol op de hele tenant waarmee je elke app of Global Administrator beheert.
+        Voor hen voegt eigenaarschap van een app niets toe. Eligible (PIM) telt mee.
+    #>
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([Parameter(Mandatory)] [object] $ServicePrincipal, [string] $TenantId)
+    param([object[]] $RoleAssignment = @())
+
+    $eligible = try { @(Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleEligibilitySchedules?$select=principalId,roleDefinitionId,directoryScopeId' -All) }
+    catch {
+        Write-Verbose "Eligible (PIM) toewijzingen niet uit te lezen: $($_.Exception.Message)"
+        @()
+    }
+    $ids = @{}
+    foreach ($a in @($RoleAssignment) + @($eligible)) {
+        if ($a -and "$($a.directoryScopeId)" -eq '/' -and $script:AppRoleRisk.ContainsKey([string] $a.roleDefinitionId)) { $ids[[string] $a.principalId] = $true }
+    }
+    $ids
+}
+
+function Test-AlignmentAppOwnerAdmin {
+    # $true of $false, of $null als de groepen van de owner niet uit te lezen zijn.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [object] $Owner, [hashtable] $AdminId = @{})
+
+    if ($AdminId.ContainsKey([string] $Owner.id)) { return $true }
+    # De rol kan ook via een groep lopen.
+    $type = if ("$($Owner.'@odata.type')" -eq '#microsoft.graph.servicePrincipal') { 'servicePrincipals' } else { 'users' }
+    try { $memberOf = @(Invoke-AlignmentGraph -Uri "/v1.0/$type/$($Owner.id)/transitiveMemberOf?`$select=id&`$top=999" -All) }
+    catch {
+        Write-Verbose "Groepen van owner $($Owner.id) niet uit te lezen: $($_.Exception.Message)"
+        return $null
+    }
+    @($memberOf | Where-Object { $_ -and $AdminId.ContainsKey([string] $_.id) }).Count -gt 0
+}
+
+function Get-AlignmentSpCredentialCount {
+    <#
+    .SYNOPSIS
+        Aantal geldige credentials op de service principal zelf. Die horen op de app-registratie; hier zijn ze
+        in Entra niet te zien en een bekende manier om toegang te houden. $null = niet van toepassing of niet uit te lezen.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [object] $ServicePrincipal)
+
+    # Managed identity: Microsoft beheert de credentials. SAML: het ondertekeningscertificaat hoort hier.
+    if ("$($ServicePrincipal.servicePrincipalType)" -eq 'ManagedIdentity' -or "$($ServicePrincipal.preferredSingleSignOnMode)" -eq 'saml') { return $null }
+    try { $sp = Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$($ServicePrincipal.id)?`$select=id,passwordCredentials,keyCredentials" }
+    catch {
+        Write-Verbose "Credentials van service principal $($ServicePrincipal.id) niet uit te lezen: $($_.Exception.Message)"
+        return $null
+    }
+    $now = Get-Date
+    @(@($sp.passwordCredentials) + @($sp.keyCredentials) | Where-Object { $_ -and [datetime] $_.endDateTime -gt $now }).Count
+}
+
+function Get-AlignmentAppDetail {
+    # Owners (van de app en de service principal) met of ze admin zijn, en geldige credentials op beide objecten.
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [object] $ServicePrincipal, [string] $TenantId, [hashtable] $AdminId = @{})
 
     $owners = @(Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$($ServicePrincipal.id)/owners" -All)
     $secrets = $null; $certificates = $null; $noCredential = $false
@@ -212,8 +289,14 @@ function Get-AlignmentAppDetail {
         }
     }
 
-    $names = $owners | Where-Object { $_ } | ForEach-Object { if ($_.userPrincipalName) { $_.userPrincipalName } elseif ($_.displayName) { $_.displayName } else { [string] $_.id } }
-    @{ Owners = @($names | Sort-Object -Unique); SecretCount = $secrets; CertificateCount = $certificates; NoCredential = $noCredential }
+    $list = @($owners | Where-Object { $_ } | Group-Object { [string] $_.id } | ForEach-Object {
+            $o = $_.Group[0]
+            [pscustomobject]@{
+                Name    = if ($o.userPrincipalName) { $o.userPrincipalName } elseif ($o.displayName) { $o.displayName } else { [string] $o.id }
+                IsAdmin = Test-AlignmentAppOwnerAdmin -Owner $o -AdminId $AdminId
+            }
+        } | Sort-Object Name)
+    @{ Owners = $list; SpCredentialCount = Get-AlignmentSpCredentialCount -ServicePrincipal $ServicePrincipal; SecretCount = $secrets; CertificateCount = $certificates; NoCredential = $noCredential }
 }
 
 function Test-AlignmentAppWithoutCredential {
@@ -245,22 +328,24 @@ function Get-AlignmentPrivilegedApp {
     foreach ($r in $graph.appRoles) { $roleName[[string] $r.id] = [string] $r.value }
 
     $spById = @{}
-    foreach ($sp in Invoke-AlignmentGraph -Uri '/v1.0/servicePrincipals?$select=id,appId,displayName,appOwnerOrganizationId,accountEnabled,servicePrincipalType&$top=999' -All) {
+    foreach ($sp in Invoke-AlignmentGraph -Uri '/v1.0/servicePrincipals?$select=id,appId,displayName,appOwnerOrganizationId,accountEnabled,servicePrincipalType,preferredSingleSignOnMode&$top=999' -All) {
         $spById[[string] $sp.id] = $sp
     }
 
+    $roleAssignments = @(Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleAssignments?$select=principalId,roleDefinitionId,directoryScopeId' -All)
     $grants = @(Select-AlignmentAppGrant -GraphSpId ([string] $graph.id) -AppRoleName $roleName `
             -AppRoleAssignment @(Invoke-AlignmentGraph -Uri "/v1.0/servicePrincipals/$($graph.id)/appRoleAssignedTo?`$top=999" -All) `
             -DelegatedGrant @(Invoke-AlignmentGraph -Uri '/v1.0/oauth2PermissionGrants?$top=999' -All) `
-            -RoleAssignment @(Invoke-AlignmentGraph -Uri '/v1.0/roleManagement/directory/roleAssignments?$select=principalId,roleDefinitionId,directoryScopeId' -All) |
+            -RoleAssignment $roleAssignments |
             Where-Object { $spById.ContainsKey($_.SpId) })
 
     $activity = Get-AlignmentAppActivity
 
     $tenantId = [string] $script:Session.TenantId
+    $adminId = Get-AlignmentAppAdminId -RoleAssignment $roleAssignments
     $detail = @{}
     foreach ($id in @($grants | ForEach-Object SpId | Sort-Object -Unique)) {
-        $detail[$id] = Get-AlignmentAppDetail -ServicePrincipal $spById[$id] -TenantId $tenantId
+        $detail[$id] = Get-AlignmentAppDetail -ServicePrincipal $spById[$id] -TenantId $tenantId -AdminId $adminId
     }
 
     $rows = @(Select-AlignmentPrivilegedApp -Grant $grants -SpById $spById -DetailById $detail -ActivityByAppId $activity `
@@ -272,6 +357,7 @@ function Get-AlignmentPrivilegedApp {
     $direct = @($rows | Where-Object Pad -EQ 'direct').Count
     Write-Host "  $direct app(s) met een direct pad, $($rows.Count - $direct) met een indirect pad." -ForegroundColor Yellow
     Write-Host '  Delegated rechten werken alleen als de aangemelde gebruiker die rechten zelf ook heeft.' -ForegroundColor DarkGray
+    Write-Host '  Adminrol bij owners = een rol op de hele tenant waarmee iemand apps of Global Administrators al kan beheren.' -ForegroundColor DarkGray
     if ($null -ne $activity) {
         Write-Host '  "niet gevonden" = geen aanmelding in het rapport; geen bewijs dat de app nooit gebruikt is.' -ForegroundColor DarkGray
     }

@@ -163,7 +163,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 **Repository**
 
 - Publieke repository [WilfredGen3e/alignmentprereq](https://github.com/WilfredGen3e/alignmentprereq) met branch `main` en releases per tag; code, docs en deze PRD staan daar.
-- GitHub Actions: PSScriptAnalyzer, Pester, installatietest op Windows en Linux. Een nieuwe ModuleVersion in main levert automatisch tag en release (zip en tar.gz) op.
+- GitHub Actions: PSScriptAnalyzer, Pester, installatietest op Windows en Linux. Een nieuwe ModuleVersion in main levert automatisch tag en release (zip en tar.gz) op, maar pas nadat lint en tests op main geslaagd zijn.
 - Geen tenant-ID’s, certificaten of rapporten in de repo (`.gitignore`).
 
 ## Interactief menu
@@ -171,7 +171,7 @@ Uitgangspunt: je hoeft maar één commando te onthouden, `alignment`. De functie
 `Start-AlignmentMenu` toont een genummerd menu; je kiest met een cijfer en krijgt het resultaat direct als tabel in de console.
 
 ```text
-AlignmentReadiness 0.7.0 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
+AlignmentReadiness 0.7.1 - contoso.nl (verbonden, certificaat geldig tot 19-12 13:00)
 
  Toegang
     1. App-registratie aanmaken (eenmalig aanmelden als klantadmin)
@@ -291,7 +291,7 @@ alignmentprereq/
 
 ## Initiële check-catalogus
 
-Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een klanttenant getest is.
+Stand bij v0.7.1; de kolom Status laat per check zien of hij gebouwd en bij een klanttenant getest is.
 
 | ID | Check of actie | Menu | Status |
 | --- | --- | --- | --- |
@@ -300,7 +300,7 @@ Stand bij v0.7.0; de kolom Status laat per check zien of hij gebouwd en bij een 
 | CA-004 | Break-glass accounts aanwezig en uitgesloten in CA | 31 | Gebouwd, niet getest |
 | CA-005 | CA-policies en security defaults, zonder Microsoft-managed policies | 12 | Getest |
 | CA-ACT-01 | Uitgeschakelde CA-policies verwijderen (selectie, bevestiging, back-up) | 20 | Getest |
-| EXO-ACT-01 | Accounts van shared mailboxen uitschakelen waarop nooit is aangemeld (nummers of alles, een bevestiging, lijst op schijf) | 21 | Gebouwd, niet getest |
+| EXO-ACT-01 | Accounts van shared mailboxen uitschakelen waarop nooit is aangemeld (nummers of alles, een bevestiging, vooraf een lijst op schijf) | 21 | Gebouwd, niet getest |
 | GST-ACT-01 | Gasten opruimen: uitnodiging > 90 dagen open, nooit aangemeld en > 1 jaar oud, > 1 jaar niet aangemeld, of al uitgeschakeld en > 180 dagen niet gebruikt | 22 | Gebouwd, niet getest |
 | MFA-001 | Gebruikers met alleen voice/SMS (Windows Hello telt niet) en status in methodenbeleid | 13 | Getest |
 | MFA-002 | Gebruikers zonder MFA-registratie | 32 | Gebouwd, niet getest |
@@ -328,10 +328,10 @@ Een app met te hoge rechten is een aanvalspad: wie de app, een credential of een
 
 **APP-001 (optie 34, alleen lezen)**
 
-- **Rechten:** applicatierechten en delegated rechten op Microsoft Graph met een direct of indirect pad naar Global Administrator. De indeling volgt Maester MT.1050/MT.1051.
+- **Rechten:** applicatierechten en delegated rechten op Microsoft Graph met een direct of indirect pad naar Global Administrator. De indeling volgt Maester MT.1050/MT.1051, aangevuld met drie rechten die Microsoft als kritiek aanmerkt.
 - **Entra-rollen op apps:** onder meer Global Administrator, Privileged Role Administrator en Application Administrator, alleen als ze op de hele tenant gelden.
-- **Owners:** van de service principal en van de app-registratie.
-- **Credentials:** aantal geldige secrets en certificaten, alleen voor apps die in de tenant zelf geregistreerd zijn.
+- **Owners:** van de service principal en van de app-registratie. Alleen een owner zonder passende adminrol op de hele tenant is een extra aanvalspad; rollen via een groep en eligible (PIM) tellen mee.
+- **Credentials:** aantal geldige secrets en certificaten, alleen voor apps die in de tenant zelf geregistreerd zijn. Daarnaast het aantal geldige credentials op de service principal zelf, ook bij apps van leveranciers; managed identities en SAML-apps vallen daarbuiten.
 - **Laatste gebruik:** als app en delegated, uit `servicePrincipalSignInActivities` (beta, Entra ID P1). Standaard is een app na 90 dagen mogelijk ongebruikt. Ontbreken in het rapport is geen bewijs dat een app nooit gebruikt is.
 - Een eigen app met alleen applicatierechten en zonder geldig secret, certificaat of federated credential krijgt het advies om op te ruimen.
 - De app van deze module zelf wordt herkend en apart benoemd.
@@ -372,7 +372,7 @@ In v1 komt alle uitvoer als tabel in de PowerShell-console; bestanden volgen lat
 - **Objecten**: elke functie geeft PowerShell-objecten terug, zodat `| Export-Csv` of `| Out-GridView` (Windows) direct werkt.
 - **Later**: HTML-rapport en JSON per tenant op basis van hetzelfde resultaatmodel.
 
-Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg behalve de JSON-back-up van verwijderde CA-policies.
+Persoonsgegevens (UPN’s) blijven in de sessie; de module schrijft niets weg behalve lokaal bij acties: de JSON-back-up van verwijderde CA-policies en de lijsten van uitgeschakelde of verwijderde accounts.
 
 ## Non-functionele eisen
 

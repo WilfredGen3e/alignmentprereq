@@ -155,13 +155,18 @@ function Disable-AlignmentUnusedSharedMailbox {
         return
     }
 
-    $disabled = [System.Collections.Generic.List[object]]::new()
+    if (-not $PSCmdlet.ShouldProcess("$($selected.Count) account(s)", 'Account uitschakelen')) { return }
+
+    # Eerst de lijst op schijf; lukt dat niet, dan gebeurt er niets.
+    $file = Join-Path (Get-AlignmentBackupPath -Domain $script:Session.Domain) 'uit-te-schakelen-accounts.json'
+    Save-AlignmentBackup -InputObject @($selected | Select-Object Naam, UPN, Id) -Path $file
+
+    $count = 0
     foreach ($item in $selected) {
-        if (-not $PSCmdlet.ShouldProcess($item.UPN, 'Account uitschakelen')) { continue }
         try {
             Invoke-AlignmentGraph -Uri "/v1.0/users/$($item.Id)" -Method PATCH -Body @{ accountEnabled = $false } | Out-Null
             Write-Host "  Uitgeschakeld: $($item.Naam)" -ForegroundColor Green
-            $disabled.Add(($item | Select-Object Naam, UPN, Id))
+            $count++
         }
         catch {
             Write-Host "  Niet uitgeschakeld: $($item.Naam) - $($_.Exception.Message)" -ForegroundColor Red
@@ -169,17 +174,7 @@ function Disable-AlignmentUnusedSharedMailbox {
     }
 
     Write-Host ''
-    Write-Host "$($disabled.Count) van $($selected.Count) uitgeschakeld."
-    if ($disabled.Count -gt 0) {
-        $file = Join-Path (Get-AlignmentBackupPath -Domain $script:Session.Domain) 'uitgeschakelde-accounts.json'
-        try {
-            Save-AlignmentBackup -InputObject @($disabled) -Path $file
-            Write-Host "Lijst om terug te kunnen draaien: $file"
-        }
-        catch {
-            Write-Host "Lijst opslaan lukte niet: $($_.Exception.Message)" -ForegroundColor Yellow
-        }
-    }
+    Write-Host "$count van $($selected.Count) uitgeschakeld. Lijst om terug te kunnen draaien: $file"
 }
 
 function Get-AlignmentGuestCleanupCandidate {
