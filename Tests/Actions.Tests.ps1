@@ -135,8 +135,18 @@ Describe 'Disable-AlignmentUnusedSharedMailbox' {
             Disable-AlignmentUnusedSharedMailbox -Confirm:$false
             @($script:Patched) | Should -Be @('a', 'f')
             Should -Invoke Read-AlignmentConfirmation -Times 1 -Exactly
-            $file = Get-ChildItem $script:TestDir -Recurse -Filter 'uitgeschakelde-accounts.json'
+            $file = Get-ChildItem $script:TestDir -Recurse -Filter 'uit-te-schakelen-accounts.json'
             @(Get-Content $file.FullName -Raw | ConvertFrom-Json).UPN | Should -Be @('a@x.nl', 'f@x.nl')
+        }
+    }
+
+    It 'schakelt niets uit als de lijst niet op te slaan is' {
+        InModuleScope AlignmentReadiness {
+            Mock Read-Host { 'a' }
+            Mock Read-AlignmentConfirmation { $true }
+            Mock Get-AlignmentBackupPath { Join-Path $script:TestDir 'bestaat-niet' }
+            { Disable-AlignmentUnusedSharedMailbox -Confirm:$false } | Should -Throw
+            $script:Patched.Count | Should -Be 0
         }
     }
 

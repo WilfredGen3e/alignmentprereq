@@ -51,7 +51,7 @@ Describe 'Select-AlignmentPrivilegedApp' {
                 }
                 DetailById = @{
                     'a' = @{ Owners = @(); SecretCount = $null; CertificateCount = $null }
-                    'b' = @{ Owners = @('jan@x.nl'); SecretCount = 1; CertificateCount = 0 }
+                    'b' = @{ Owners = @([pscustomobject]@{ Name = 'jan@x.nl'; IsAdmin = $false }); SecretCount = 1; CertificateCount = 0 }
                     'm' = @{ Owners = @(); SecretCount = 0; CertificateCount = 1 }
                 }
                 TenantId = 'tenant'
@@ -77,7 +77,7 @@ Describe 'Select-AlignmentPrivilegedApp' {
             $rows.Soort | Should -Be @('eigen', 'deze module', 'extern')
             $rows[0].Pad | Should -Be 'direct'
             $rows[0].Advies | Should -Match 'mogelijk ongebruikt'
-            $rows[0].Advies | Should -Match 'owners verwijderen'
+            $rows[0].Advies | Should -Match 'owner zonder adminrol vervangen'
             $rows[0].Advies | Should -Match 'secret vervangen'
             $rows[1].Advies | Should -Match 'optie 4'
             $rows[2].Advies | Should -Be 'nagaan of deze rechten nodig zijn'
@@ -108,6 +108,9 @@ Describe 'Get-AlignmentPrivilegedApp' {
                 switch -Regex ($Uri) {
                     "servicePrincipals\(appId=" { @{ id = 'graph'; appRoles = @(@{ id = 'r1'; value = 'Application.ReadWrite.All' }) }; break }
                     'appRoleAssignedTo' { @{ principalId = 'b'; appRoleId = 'r1' }; break }
+                    'roleManagement/directory/roleAssignments' { @{ principalId = 'u2'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; directoryScopeId = '/' }; break }
+                    'transitiveMemberOf' { @{ id = 'groep-x' }; break }
+                    'servicePrincipals/b\?' { @{ id = 'b'; passwordCredentials = @(@{ endDateTime = '2099-01-01T00:00:00Z' }); keyCredentials = @() }; break }
                     'servicePrincipals/b/owners' { @{ id = 'u1'; userPrincipalName = 'jan@x.nl' }; break }
                     'applications/obj/owners' { @{ id = 'u1'; userPrincipalName = 'jan@x.nl' }; @{ id = 'u2'; userPrincipalName = 'piet@x.nl' }; break }
                     'applications\(appId=' { @{ id = 'obj'; passwordCredentials = @(@{ endDateTime = '2099-01-01T00:00:00Z' }, @{ endDateTime = '2020-01-01T00:00:00Z' }); keyCredentials = @() }; break }
@@ -117,10 +120,70 @@ Describe 'Get-AlignmentPrivilegedApp' {
             }
             try { Get-AlignmentPrivilegedApp } finally { $script:Session = $null }
             @($script:Shown).Count | Should -Be 1
-            $script:Shown[0].Owners | Should -Be 'jan@x.nl, piet@x.nl'
+            $script:Shown[0].Owners | Should -Be 'jan@x.nl (geen adminrol), piet@x.nl'
+            $script:Shown[0].CredentialsOpSP | Should -Be 1
+            $script:Shown[0].Advies | Should -Match 'credentials op de service principal'
             $script:Shown[0].Secrets | Should -Be 1
             $script:Shown[0].LaatsteAlsApp | Should -Be 'onbekend'
             Should -Invoke Invoke-AlignmentGraph -Times 0 -Exactly -ParameterFilter { $Method -and $Method -ne 'GET' }
+        }
+    }
+}
+
+Describe 'Owners en adminrollen' {
+    It 'geeft geen owner-advies als alle owners een adminrol hebben, en meldt onbekend apart' {
+        InModuleScope AlignmentReadiness {
+            $grant = [pscustomobject]@{ SpId = 'a'; Name = 'Group.ReadWrite.All'; Kind = 'applicatie'; Path = 'indirect' }
+            $sp = @{ 'a' = @{ id = 'a'; appId = 'app-a'; displayName = 'A' } }
+            foreach ($case in @(
+                    @{ IsAdmin = $true; Owners = 'x'; Pattern = '^nagaan of deze rechten nodig zijn$' }
+                    @{ IsAdmin = $null; Owners = 'x (adminrol onbekend)'; Pattern = 'nagaan of de owners' }
+                    @{ IsAdmin = $false; Owners = 'x (geen adminrol)'; Pattern = 'owner zonder adminrol' })) {
+                $detail = @{ 'a' = @{ Owners = @([pscustomobject]@{ Name = 'x'; IsAdmin = $case.IsAdmin }) } }
+                $row = Select-AlignmentPrivilegedApp -Grant $grant -SpById $sp -DetailById $detail -ActivityByAppId $null
+                $row.Owners | Should -Be $case.Owners
+                $row.Advies | Should -Match $case.Pattern
+            }
+        }
+    }
+
+    It 'telt alleen rollen op de hele tenant, inclusief eligible' {
+        InModuleScope AlignmentReadiness {
+            $ga = '62e90394-69f5-4237-9190-012177145e10'
+            Mock Invoke-AlignmentGraph { @{ principalId = 'pim'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; directoryScopeId = '/' } }
+            $ids = Get-AlignmentAppAdminId -RoleAssignment @(
+                @{ principalId = 'ga'; roleDefinitionId = $ga; directoryScopeId = '/' }
+                @{ principalId = 'au'; roleDefinitionId = $ga; directoryScopeId = '/administrativeUnits/1' }
+                @{ principalId = 'lezer'; roleDefinitionId = 'andere-rol'; directoryScopeId = '/' })
+            @($ids.Keys | Sort-Object) | Should -Be @('ga', 'pim')
+
+            Mock Invoke-AlignmentGraph { throw '403' }
+            (Get-AlignmentAppAdminId).Count | Should -Be 0
+        }
+    }
+
+    It 'herkent een rol via een groep en gokt niet bij een fout' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph { @{ id = 'g1' } }
+            Test-AlignmentAppOwnerAdmin -Owner @{ id = 'u' } -AdminId @{ 'g1' = $true } | Should -BeTrue
+            Test-AlignmentAppOwnerAdmin -Owner @{ id = 'u' } -AdminId @{ 'g2' = $true } | Should -BeFalse
+            Test-AlignmentAppOwnerAdmin -Owner @{ id = 's'; '@odata.type' = '#microsoft.graph.servicePrincipal' } | Should -BeFalse
+            Should -Invoke Invoke-AlignmentGraph -Times 1 -Exactly -ParameterFilter { $Uri -like '/v1.0/servicePrincipals/s/*' }
+            Mock Invoke-AlignmentGraph { throw '403' }
+            Test-AlignmentAppOwnerAdmin -Owner @{ id = 'u' } | Should -BeNullOrEmpty
+        }
+    }
+}
+
+Describe 'Get-AlignmentSpCredentialCount' {
+    It 'telt alleen geldige credentials en slaat managed identities en SAML-apps over' {
+        InModuleScope AlignmentReadiness {
+            Mock Invoke-AlignmentGraph { @{ id = 's'; passwordCredentials = @(@{ endDateTime = '2099-01-01T00:00:00Z' }, @{ endDateTime = '2020-01-01T00:00:00Z' }); keyCredentials = @(@{ endDateTime = '2099-01-01T00:00:00Z' }) } }
+            Get-AlignmentSpCredentialCount -ServicePrincipal @{ id = 's' } | Should -Be 2
+            Get-AlignmentSpCredentialCount -ServicePrincipal @{ id = 's'; servicePrincipalType = 'ManagedIdentity' } | Should -BeNullOrEmpty
+            Get-AlignmentSpCredentialCount -ServicePrincipal @{ id = 's'; preferredSingleSignOnMode = 'saml' } | Should -BeNullOrEmpty
+            Mock Invoke-AlignmentGraph { throw '403' }
+            Get-AlignmentSpCredentialCount -ServicePrincipal @{ id = 's' } | Should -BeNullOrEmpty
         }
     }
 }
