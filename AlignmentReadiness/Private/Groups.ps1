@@ -125,7 +125,7 @@ function Find-AlignmentCreatorGroup {
     param([Parameter(Mandatory)] [string] $Name)
 
     $filter = [uri]::EscapeDataString("displayName eq '$($Name -replace "'", "''")'")
-    $found = @(Invoke-AlignmentGraph -Uri "/v1.0/groups?`$filter=$filter&`$select=id,displayName,securityEnabled,groupTypes,onPremisesSyncEnabled" -All)
+    $found = @(Invoke-AlignmentGraph -Uri "/v1.0/groups?`$filter=$filter&`$select=id,displayName,securityEnabled,groupTypes,onPremisesSyncEnabled" -All | Where-Object { $_ })
     if ($found.Count -eq 0) { return }
     if ($found.Count -gt 1) { throw "Er zijn $($found.Count) groepen met de naam '$Name'. Kies een andere naam." }
     $group = $found[0]
@@ -218,7 +218,7 @@ function Set-AlignmentTeamsCreator {
         if (-not $name) { $name = $script:TeamsCreatorGroupName }
         $group = Find-AlignmentCreatorGroup -Name $name
         if ($group) {
-            $members = @(Invoke-AlignmentGraph -Uri "/v1.0/groups/$($group.id)/members?`$select=id,displayName&`$top=999" -All)
+            $members = @(Invoke-AlignmentGraph -Uri "/v1.0/groups/$($group.id)/members?`$select=id,displayName&`$top=999" -All | Where-Object { $_ })
             Write-Host "$name bestaat al, met $($members.Count) lid/leden."
         }
         else { Write-Host "$name bestaat nog niet en wordt aangemaakt als beveiligingsgroep." }
